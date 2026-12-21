@@ -39,11 +39,14 @@
 
 	</copyright>
 	<summary>
-	  Claude model discovery, text generation and streaming for Boo.
+	  Claude text, media and document services for Boo.
 	</summary>
 	******************************************************************************************
 '''
 from __future__ import annotations
+import base64
+import mimetypes
+from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 from anthropic import Anthropic
 from boogr import Error, Logger
@@ -708,3 +711,580 @@ class Chat( Models ):
 			List[ Dict[ str, Any ] ]: Source citations.
 		"""
 		return [ citation for block in self.response.get( 'content', [ ] ) if block[ 'type' ] == 'text' for citation in block.get( 'citations' ) or [ ] ]
+
+class Images( Models ):
+	"""Analyze images with Claude.
+
+	Purpose:
+		Construct vision messages from local image data and retain provider results.
+
+	Attributes:
+		images (List[ str ]): Local image paths.
+		text (Optional[ str ]): Image analysis prompt.
+		instruct (Optional[ str ]): System instructions.
+		max_tokens (int): Positive output token limit.
+		request (Dict[ str, Any ]): Arguments for the current SDK request.
+		response (Dict[ str, Any ]): Most recent provider response.
+		output_text (str): Visible text from the last generation.
+	"""
+
+	images: List[ str ]
+	text: Optional[ str ]
+	instruct: Optional[ str ]
+	max_tokens: int
+	request: Dict[ str, Any ]
+	response: Dict[ str, Any ]
+	output_text: str
+
+	def __init__( self ) -> None:
+		"""Initialize Images state.
+
+		Purpose:
+			Prepare instance fields without contacting the provider.
+
+		Returns:
+			None.
+		"""
+		super( ).__init__( )
+		self.images = [ ]
+		self.text = None
+		self.instruct = None
+		self.max_tokens = 4096
+		self.request = { }
+		self.response = { }
+		self.output_text = ''
+
+	@property
+	def model_options( self ) -> List[ str ]:
+		"""List compatible model identifiers.
+
+		Purpose:
+			Return choices for the selected operation.
+
+		Returns:
+			List[ str ]: Compatible model identifiers.
+		"""
+		return [ item[ 'id' ] for item in self.list( ) if ((item.get( 'capabilities' ) or { }).get( 'image_input' ) or { }).get( 'supported' ) ]
+
+	@property
+	def mime_options( self ) -> List[ str ]:
+		"""List supported image media types.
+
+		Purpose:
+			Return choices for the selected operation.
+
+		Returns:
+			List[ str ]: Supported image media types.
+		"""
+		return [ 'image/jpeg', 'image/png', 'image/gif', 'image/webp' ]
+
+	def build_image_input( self ) -> List[ Dict[ str, Any ] ]:
+		"""Encode local images.
+
+		Purpose:
+			Build provider-native blocks for the selected files.
+
+		Returns:
+			List[ Dict[ str, Any ] ]: Encoded image blocks.
+
+		Raises:
+			Error: If validation or provider processing fails.
+		"""
+		try:
+			blocks = [ ]
+			for path in self.images:
+				mime = mimetypes.guess_type( path )[ 0 ]
+				if mime not in self.mime_options:
+					raise ValueError( 'Unsupported image type.' )
+				data = base64.b64encode( Path( path ).read_bytes( ) ).decode( 'ascii' )
+				blocks.append( { 'type': 'image', 'source': { 'type': 'base64', 'media_type': mime, 'data': data } } )
+			return blocks
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Images'
+			exception.method = 'build_image_input( self ) -> List[ Dict[ str, Any ] ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str = '', max_tokens: int = 4096 ) -> str:
+		"""Analyze one or more local images.
+
+		Purpose:
+			Send the images and question in one user turn.
+
+		Args:
+			text (str): Input text.
+			path (str | List[ str ]): Local image path or list of paths.
+			model (str): Provider model identifier.
+			instruct (str): System instructions. Defaults to ''.
+			max_tokens (int): Positive output token limit. Defaults to 4096.
+
+		Returns:
+			str: Visible model answer.
+
+		Raises:
+			Error: If validation or provider processing fails.
+		"""
+		try:
+			throw_if( 'text', text )
+			if not isinstance( text, str ):
+				raise TypeError( 'text must be a string.' )
+			throw_if( 'path', path )
+			if not isinstance( path, (str, list) ) or (isinstance( path, list ) and any( not isinstance( item, str ) or not item.strip( ) for item in path )):
+				raise ValueError( 'path requires nonblank strings.' )
+			throw_if( 'model', model )
+			if not isinstance( model, str ):
+				raise TypeError( 'model must be a string.' )
+			if not isinstance( instruct, str ):
+				raise TypeError( 'instruct must be a string.' )
+			if type( max_tokens ) is not int or max_tokens < 1:
+				raise ValueError( 'Invalid max_tokens.' )
+			self.text = text
+			self.images = [ path ] if isinstance( path, str ) else path
+			self.model = model
+			self.instruct = instruct
+			self.max_tokens = max_tokens
+			blocks = self.build_image_input( )
+			blocks.append( { 'type': 'text', 'text': self.text } )
+			self.request = { 'model': self.model, 'max_tokens': self.max_tokens,
+				'messages': [ { 'role': 'user', 'content': blocks } ] }
+			if self.instruct:
+				self.request[ 'system' ] = self.instruct
+			self.response = self.get_client( ).messages.create( **self.request ).model_dump( mode='json' )
+			self.output_text = ''.join( block[ 'text' ] for block in self.response[ 'content' ] if block[ 'type' ] == 'text' )
+			return self.output_text
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Images'
+			exception.method = 'analyze( self, **args ) -> str'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def get_output_text( self ) -> str:
+		"""Read visible text.
+
+		Purpose:
+			Exclude tool artifacts and reasoning blocks.
+
+		Returns:
+			str: Latest visible answer.
+		"""
+		return self.output_text
+
+class Files( Claude ):
+	"""Manage provider files.
+
+	Purpose:
+		Manage uploaded files and answer questions about one or more documents.
+
+	Attributes:
+		path (Optional[ str ]): Local file path.
+		file_id (Optional[ str ]): Provider file identifier.
+		file_ids (List[ str ]): Uploaded document identifiers.
+		prompt (Optional[ str ]): Instructions for the model.
+		query (Optional[ str ]): Question to answer.
+		request (Dict[ str, Any ]): Arguments for the current SDK request.
+		response (Dict[ str, Any ]): Most recent provider response.
+		output_text (str): Visible text from the last generation.
+		max_tokens (int): Positive output token limit.
+		limit (int): Number of records to return, from 1 to 1000.
+		page (Optional[ str ]): Cursor from the previous response.
+	"""
+
+	path: Optional[ str ]
+	file_id: Optional[ str ]
+	file_ids: List[ str ]
+	prompt: Optional[ str ]
+	query: Optional[ str ]
+	request: Dict[ str, Any ]
+	response: Dict[ str, Any ]
+	output_text: str
+	max_tokens: int
+	limit: int
+	page: Optional[ str ]
+
+	def __init__( self ) -> None:
+		"""Initialize Files state.
+
+		Purpose:
+			Prepare instance fields without contacting the provider.
+
+		Returns:
+			None.
+		"""
+		super( ).__init__( )
+		self.path = None
+		self.file_id = None
+		self.file_ids = [ ]
+		self.prompt = None
+		self.query = None
+		self.request = { }
+		self.response = { }
+		self.output_text = ''
+		self.max_tokens = 4096
+		self.limit = 100
+		self.page = None
+
+	def upload( self, path: str ) -> Dict[ str, Any ]:
+		"""Upload a local file.
+
+		Purpose:
+			Return the provider metadata and new identifier.
+
+		Args:
+			path (str): Local file path.
+
+		Returns:
+			Dict[ str, Any ]: Uploaded file metadata.
+
+		Raises:
+			Error: If validation or provider processing fails.
+		"""
+		try:
+			throw_if( 'path', path )
+			if not isinstance( path, str ):
+				raise TypeError( 'path must be a string.' )
+			self.path = path
+			return self.get_client( ).files.upload( file=Path( self.path ) ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Files'
+			exception.method = 'upload( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def list( self, limit: int = 100, page: str = '' ) -> Dict[ str, Any ]:
+		"""List files.
+
+		Purpose:
+			Return one page with provider pagination metadata.
+
+		Args:
+			limit (int): Page size from 1 to 1000. Defaults to 100.
+			page (str): Opaque next_page cursor, empty for the first page.
+
+		Returns:
+			Dict[ str, Any ]: File listing and pagination metadata.
+
+		Raises:
+			Error: If validation or provider processing fails.
+		"""
+		try:
+			if type( limit ) is not int or not 1 <= limit <= 1000:
+				raise ValueError( 'Invalid limit.' )
+			if not isinstance( page, str ) or (page and not page.startswith( 'page_' )):
+				raise ValueError( 'Invalid page cursor.' )
+			self.limit = limit
+			self.page = page
+			self.request = { 'limit': self.limit }
+			if self.page:
+				self.request[ 'page' ] = self.page
+			return self.get_client( ).files.list( **self.request ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Files'
+			exception.method = 'list( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def retrieve( self, file_id: str ) -> Dict[ str, Any ]:
+		"""Retrieve a file.
+
+		Purpose:
+			Use the provider file identifier.
+
+		Args:
+			file_id (str): Provider file identifier.
+
+		Returns:
+			Dict[ str, Any ]: Provider response metadata.
+
+		Raises:
+			Error: If validation or provider processing fails.
+		"""
+		try:
+			throw_if( 'file_id', file_id )
+			if not isinstance( file_id, str ):
+				raise TypeError( 'file_id must be a string.' )
+			self.file_id = file_id
+			return self.get_client( ).files.retrieve_metadata( file_id=self.file_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Files'
+			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def delete( self, file_id: str ) -> Dict[ str, Any ]:
+		"""Delete a file.
+
+		Purpose:
+			Use the provider file identifier.
+
+		Args:
+			file_id (str): Provider file identifier.
+
+		Returns:
+			Dict[ str, Any ]: Provider response metadata.
+
+		Raises:
+			Error: If validation or provider processing fails.
+		"""
+		try:
+			throw_if( 'file_id', file_id )
+			if not isinstance( file_id, str ):
+				raise TypeError( 'file_id must be a string.' )
+			self.file_id = file_id
+			return self.get_client( ).files.delete( file_id=self.file_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Files'
+			exception.method = 'delete( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def download( self, file_id: str ) -> bytes:
+		"""Download a file.
+
+		Purpose:
+			Read the binary content of a downloadable file.
+
+		Args:
+			file_id (str): Provider file identifier.
+
+		Returns:
+			bytes: File bytes.
+
+		Raises:
+			Error: If validation or provider processing fails.
+		"""
+		try:
+			throw_if( 'file_id', file_id )
+			if not isinstance( file_id, str ):
+				raise TypeError( 'file_id must be a string.' )
+			self.file_id = file_id
+			if not self.get_client( ).files.retrieve_metadata( file_id=self.file_id ).downloadable:
+				raise ValueError( 'Only downloadable Claude artifacts can be retrieved.' )
+			file = self.get_client( ).files.download( file_id=self.file_id )
+			try:
+				return file.read( )
+			finally:
+				file.close( )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Files'
+			exception.method = 'download( self, **args ) -> bytes'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def build_document_block( self ) -> Dict[ str, Any ]:
+		"""Reference a document.
+
+		Purpose:
+			Construct a provider-native document content block.
+
+		Returns:
+			Dict[ str, Any ]: Document input block.
+
+		Raises:
+			Error: If validation or provider processing fails.
+		"""
+		try:
+			return { 'type': 'document', 'source': { 'type': 'file', 'file_id': self.file_id } }
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Files'
+			exception.method = 'build_document_block( self ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def answer( self ) -> str:
+		"""Answer a document question.
+
+		Purpose:
+			Assemble the selected documents and user question in one turn.
+
+		Returns:
+			str: Visible answer text.
+
+		Raises:
+			Error: If validation or provider processing fails.
+		"""
+		try:
+			blocks = [ ]
+			for item in self.file_ids:
+				self.file_id = item
+				blocks.append( self.build_document_block( ) )
+			blocks.append( { 'type': 'text', 'text': self.prompt } )
+			self.request = { 'model': self.model, 'max_tokens': self.max_tokens,
+				'messages': [ { 'role': 'user', 'content': blocks } ] }
+			self.response = self.get_client( ).messages.create( **self.request ).model_dump( mode='json' )
+			self.output_text = ''.join( block[ 'text' ] for block in self.response[ 'content' ] if block[ 'type' ] == 'text' )
+			return self.output_text
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Files'
+			exception.method = 'answer( self ) -> str'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def summarize( self, file_id: str, model: str, max_tokens: int = 4096 ) -> str:
+		"""Summarize a document.
+
+		Purpose:
+			Request a summary of the selected file.
+
+		Args:
+			file_id (str): Provider file identifier.
+			model (str): Provider model identifier.
+			max_tokens (int): Positive output token limit. Defaults to 4096.
+
+		Returns:
+			str: Document summary.
+
+		Raises:
+			Error: If validation or provider processing fails.
+		"""
+		try:
+			throw_if( 'file_id', file_id )
+			if not isinstance( file_id, str ):
+				raise TypeError( 'file_id must be a string.' )
+			throw_if( 'model', model )
+			if not isinstance( model, str ):
+				raise TypeError( 'model must be a string.' )
+			if type( max_tokens ) is not int or max_tokens < 1:
+				raise ValueError( 'Invalid max_tokens.' )
+			self.file_id = file_id
+			self.model = model
+			self.max_tokens = max_tokens
+			self.file_ids = [ self.file_id ]
+			self.prompt = 'Summarize the selected document.'
+			return self.answer( )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Files'
+			exception.method = 'summarize( self, **args ) -> str'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def search( self, file_id: str, query: str, model: str, max_tokens: int = 4096 ) -> str:
+		"""Query a document.
+
+		Purpose:
+			Answer a question using one uploaded document.
+
+		Args:
+			file_id (str): Provider file identifier.
+			query (str): Question to answer.
+			model (str): Provider model identifier.
+			max_tokens (int): Positive output token limit. Defaults to 4096.
+
+		Returns:
+			str: Document answer.
+
+		Raises:
+			Error: If validation or provider processing fails.
+		"""
+		try:
+			throw_if( 'file_id', file_id )
+			if not isinstance( file_id, str ):
+				raise TypeError( 'file_id must be a string.' )
+			throw_if( 'query', query )
+			if not isinstance( query, str ):
+				raise TypeError( 'query must be a string.' )
+			throw_if( 'model', model )
+			if not isinstance( model, str ):
+				raise TypeError( 'model must be a string.' )
+			if type( max_tokens ) is not int or max_tokens < 1:
+				raise ValueError( 'Invalid max_tokens.' )
+			self.file_id = file_id
+			self.query = query
+			self.model = model
+			self.max_tokens = max_tokens
+			self.file_ids = [ self.file_id ]
+			self.prompt = self.query
+			return self.answer( )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Files'
+			exception.method = 'search( self, **args ) -> str'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def survey( self, file_ids: List[ str ], prompt: str, model: str, max_tokens: int = 4096 ) -> str:
+		"""Survey multiple documents.
+
+		Purpose:
+			Analyze all supplied documents in one request.
+
+		Args:
+			file_ids (List[ str ]): Uploaded document identifiers.
+			prompt (str): Instructions for the model.
+			model (str): Provider model identifier.
+			max_tokens (int): Positive output token limit. Defaults to 4096.
+
+		Returns:
+			str: Cross-document answer.
+
+		Raises:
+			Error: If validation or provider processing fails.
+		"""
+		try:
+			throw_if( 'file_ids', file_ids )
+			if not isinstance( file_ids, list ) or any( not isinstance( item, str ) or not item.strip( ) for item in file_ids ):
+				raise ValueError( 'file_ids requires nonblank strings.' )
+			throw_if( 'prompt', prompt )
+			if not isinstance( prompt, str ):
+				raise TypeError( 'prompt must be a string.' )
+			throw_if( 'model', model )
+			if not isinstance( model, str ):
+				raise TypeError( 'model must be a string.' )
+			if type( max_tokens ) is not int or max_tokens < 1:
+				raise ValueError( 'Invalid max_tokens.' )
+			self.file_ids = file_ids
+			self.prompt = prompt
+			self.model = model
+			self.max_tokens = max_tokens
+			return self.answer( )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Files'
+			exception.method = 'survey( self, **args ) -> str'
+			Logger( ).write( exception )
+			raise exception from e

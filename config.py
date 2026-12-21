@@ -217,6 +217,8 @@ FAVICON = r'resources/images/favicon.ico'
 
 # ----------------- API KEYS -------------------
 
+ANTHROPIC_API_KEY = os.getenv( 'ANTHROPIC_API_KEY' )
+MISTRAL_API_KEY = os.getenv( 'MISTRAL_API_KEY' )
 OPENAI_API_KEY = os.getenv( 'OPENAI_API_KEY' )
 GEOAPIFY_API_KEY = os.getenv( 'GEOAPIFY_API_KEY' )
 GEOCODING_API_KEY = os.getenv( 'GEOCODING_API_KEY' )

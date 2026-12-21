@@ -1,9 +1,11 @@
+anthropic==2.23.0
+mistralai==3.12.0
 google-genai
 google-cloud-storage
 numpy==1.26.4
 openpyxl
 openai==2.21.0
-pydantic>=2.7,<2.10
+pydantic>=2.11.2,<3
 typing_extensions>=4.11,<5
 PyMuPDF
 httpx>=0.28.1

@@ -797,8 +797,6 @@ class Images( Claude ):
 				blocks.append( { 'type': 'image',
 					'source': { 'type': 'base64', 'media_type': mime, 'data': data } } )
 			return blocks
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
@@ -807,7 +805,8 @@ class Images( Claude ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str = '', max_tokens: int = 4096 ) -> str:
+	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str = '',
+		max_tokens: int = 4096 ) -> str:
 		"""Analyze one or more local images.
 
 		Purpose:
@@ -829,6 +828,7 @@ class Images( Claude ):
 		try:
 			throw_if( 'text', text )
 			throw_if( 'path', path )
+			throw_if( 'model', model )
 			if isinstance( path, list ):
 				for image_path in path:
 					throw_if( 'image_path', image_path )
@@ -836,7 +836,6 @@ class Images( Claude ):
 						raise TypeError( 'path requires strings.' )
 			elif not isinstance( path, str ):
 				raise TypeError( 'path requires a string or list of strings.' )
-			throw_if( 'model', model )
 			if not isinstance( instruct, str ):
 				raise TypeError( 'instruct must be a string.' )
 			if type( max_tokens ) is not int or max_tokens < 1:

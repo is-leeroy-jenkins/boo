@@ -143,8 +143,8 @@ class Chat( Claude ):
 		response (Dict[ str, Any ]): Last completed response or latest streamed event.
 		output_text (str): Generated text excluding reasoning blocks.
 		usage (Dict[ str, Any ]): Provider token counts.
-		tool_calls (List[ Dict[ str, Any ] ]): Requested function calls in provider format.
-		prompt (Optional[ str ]): Latest user input.
+		tool_calls (List[ Dict[ str, Any ] ]): Client tool calls requiring a result.
+		prompt (Optional[ str | List[ Dict[ str, Any ] ] ]): Latest user text or native content blocks.
 		instruct (str): System instructions.
 		history (List[ Dict[ str, Any ] ]): Prior provider messages including tool results.
 		tools (List[ Dict[ str, Any ] ]): Native tool definitions.
@@ -152,6 +152,12 @@ class Chat( Claude ):
 		reasoning (str): Requested thinking mode or effort.
 		max_tokens (int): Maximum output length.
 		cache (bool): Use ephemeral prompt caching.
+		tool_choice (Optional[ Dict[ str, Any ] ]): Native tool selection policy.
+		stop_sequences (Optional[ List[ str ] ]): Stop sequences for generation.
+		cache_ttl (str): Cache lifetime of 5m or 1h, empty for the provider default.
+		thinking_display (str): Adaptive thinking display, summarized or omitted when specified.
+		container (Optional[ str | Dict[ str, Any ] ]): Execution container ID or container settings with skills.
+		mcp_servers (Optional[ List[ Dict[ str, Any ] ] ]): Remote MCP server definitions paired with mcp_toolset tools.
 	"""
 
 	request: Dict[ str, Any ]
@@ -159,7 +165,7 @@ class Chat( Claude ):
 	output_text: str
 	usage: Dict[ str, Any ]
 	tool_calls: List[ Dict[ str, Any ] ]
-	prompt: Optional[ str ]
+	prompt: Optional[ str | List[ Dict[ str, Any ] ] ]
 	instruct: str
 	history: List[ Dict[ str, Any ] ]
 	tools: List[ Dict[ str, Any ] ]
@@ -167,6 +173,12 @@ class Chat( Claude ):
 	reasoning: str
 	max_tokens: int
 	cache: bool
+	tool_choice: Optional[ Dict[ str, Any ] ]
+	stop_sequences: Optional[ List[ str ] ]
+	cache_ttl: str
+	thinking_display: str
+	container: Optional[ str | Dict[ str, Any ] ]
+	mcp_servers: Optional[ List[ Dict[ str, Any ] ] ]
 
 	def __init__( self ) -> None:
 		"""Initialize provider state.
@@ -191,6 +203,12 @@ class Chat( Claude ):
 		self.reasoning = ''
 		self.max_tokens = 4096
 		self.cache = False
+		self.tool_choice = None
+		self.stop_sequences = None
+		self.cache_ttl = ''
+		self.thinking_display = ''
+		self.container = None
+		self.mcp_servers = None
 
 	@property
 	def model_options( self ) -> List[ str ]:
@@ -226,7 +244,20 @@ class Chat( Claude ):
 		Returns:
 			List[ str ]: Supported tool options.
 		"""
-		return [ 'custom', 'web_search' ]
+		return [ 'custom', 'web_search', 'web_fetch', 'code_execution', 'computer', 'browser', 'memory',
+			'bash', 'text_editor', 'tool_search_tool_regex', 'tool_search_tool_bm25', 'mcp_toolset' ]
+
+	@property
+	def choice_options( self ) -> List[ str ]:
+		"""Return tool selection modes.
+
+		Purpose:
+			Expose supported choices for chat requests.
+
+		Returns:
+			List[ str ]: Native tool selection modes.
+		"""
+		return [ 'auto', 'any', 'tool', 'none' ]
 
 	@property
 	def format_options( self ) -> List[ str ]:
@@ -266,13 +297,27 @@ class Chat( Claude ):
 		"""Return native tool definitions.
 
 		Purpose:
-			Keep provider-specific schemas intact. Expand the web search shortcut.
+			Expand shortcuts without changing caller data. Client tools only declare capabilities.
+			The calling application handles tool requests and supplies their results.
 
 		Returns:
 			List[ Dict[ str, Any ] ]: Native tool definitions.
 		"""
-		return [ { 'type': 'web_search_20250305', 'name': 'web_search' } if tool == {
-			'type': 'web_search' } else tool for tool in self.tools ]
+		versions = { 'web_search': 'web_search_20250305', 'web_fetch': 'web_fetch_20250910',
+			'code_execution': 'code_execution_20260120', 'tool_search_tool_regex': 'tool_search_tool_regex_20251119',
+			'tool_search_tool_bm25': 'tool_search_tool_bm25_20251119', 'memory': 'memory_20250818',
+			'bash': 'bash_20250124', 'text_editor': 'text_editor_20250728' }
+		tools = [ ]
+		for tool in self.tools:
+			kind = tool.get( 'type' )
+			if kind in ( 'computer', 'browser' ):
+				tools.append( { **tool, 'type': f'{kind}_toolset_20260801' } )
+			elif kind in versions:
+				name = 'str_replace_based_edit_tool' if kind == 'text_editor' else kind
+				tools.append( { **tool, 'type': versions[ kind ], 'name': name } )
+			else:
+				tools.append( tool )
+		return tools
 
 	def build_thinking( self ) -> Dict[ str, Any ]:
 		"""Return adaptive thinking configuration.
@@ -283,6 +328,8 @@ class Chat( Claude ):
 		Returns:
 			Dict[ str, Any ]: Adaptive thinking configuration.
 		"""
+		if self.thinking_display:
+			return { 'type': 'adaptive', 'display': self.thinking_display }
 		return { 'type': 'adaptive' }
 
 	def build_request( self ) -> Dict[ str, Any ]:
@@ -306,6 +353,8 @@ class Chat( Claude ):
 			self.request[ 'system' ] = self.instruct
 		if self.cache:
 			self.request[ 'cache_control' ] = { 'type': 'ephemeral' }
+			if self.cache_ttl:
+				self.request[ 'cache_control' ][ 'ttl' ] = self.cache_ttl
 		output = { }
 		if self.reasoning:
 			self.request[ 'thinking' ] = self.build_thinking( )
@@ -315,16 +364,25 @@ class Chat( Claude ):
 			output[ 'format' ] = self.build_response_format( )
 		if output:
 			self.request[ 'output_config' ] = output
+		if self.tool_choice is not None:
+			self.request[ 'tool_choice' ] = self.tool_choice
+		if self.stop_sequences:
+			self.request[ 'stop_sequences' ] = self.stop_sequences
+		if self.container is not None:
+			self.request[ 'container' ] = self.container
+		if self.mcp_servers:
+			self.request[ 'mcp_servers' ] = self.mcp_servers
+			self.request[ 'betas' ] = [ 'mcp-client-2025-11-20' ]
 		return self.request
 
-	def count_tokens( self, prompt: str, model: str, instruct: str = '' ) -> int:
+	def count_tokens( self, prompt: str | List[ Dict[ str, Any ] ], model: str, instruct: str = '' ) -> int:
 		"""Return the input token count.
 
 		Purpose:
 			Count a standalone prompt and optional instructions using the provider token endpoint.
 
 		Args:
-			prompt (str): Nonblank user text.
+			prompt (str | List[ Dict[ str, Any ] ]): Nonblank text or user blocks including tool results.
 			model (str): Nonblank provider model identifier.
 			instruct (str): Optional system instructions, empty by default.
 
@@ -357,7 +415,12 @@ class Chat( Claude ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def configure_options( self, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False, model: Optional[ str ] = None ) -> None:
+	def configure_options( self, instruct: str = '', max_tokens: int = 4096, reasoning: str = '',
+		format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False, model: Optional[ str ] = None,
+		tool_choice: Optional[ Dict[ str, Any ] ] = None, stop_sequences: Optional[ List[ str ] ] = None,
+		cache_ttl: str = '', thinking_display: str = '', container: Optional[ str | Dict[ str, Any ] ] = None,
+		mcp_servers: Optional[ List[ Dict[ str, Any ] ] ] = None ) -> None:
 		"""Configure generation options for the selected model.
 
 		Purpose:
@@ -372,6 +435,12 @@ class Chat( Claude ):
 			history (Optional[ List[ Dict[ str, Any ] ] ]): Prior provider messages, or None for a new conversation.
 			cache (bool): Enable ephemeral caching, disabled by default.
 			model (Optional[ str ]): Selected model, or None to keep the current selection.
+			tool_choice (Optional[ Dict[ str, Any ] ]): Native tool selection policy. Defaults to None.
+			stop_sequences (Optional[ List[ str ] ]): Stop sequences for generation. Defaults to None.
+			cache_ttl (str): Cache lifetime of 5m or 1h, empty for the provider default. Defaults to ''.
+			thinking_display (str): Adaptive thinking display, summarized or omitted when specified. Defaults to ''.
+			container (Optional[ str | Dict[ str, Any ] ]): Execution container ID or container settings with skills. Defaults to None.
+			mcp_servers (Optional[ List[ Dict[ str, Any ] ] ]): Remote MCP server definitions paired with mcp_toolset tools. Defaults to None.
 
 		Returns:
 			None: Stores the validated options for streaming or synchronous generation.
@@ -393,6 +462,26 @@ class Chat( Claude ):
 					raise TypeError( 'tools and history must be lists of dictionaries.' )
 			if not isinstance( cache, bool ):
 				raise TypeError( 'cache must be a boolean.' )
+			if stop_sequences is not None:
+				if not isinstance( stop_sequences, list ):
+					raise TypeError( 'stop_sequences requires a list.' )
+				if any( not isinstance( sequence, str ) or sequence == '' for sequence in stop_sequences ):
+					raise ValueError( 'Stop sequences must be nonempty strings.' )
+			if cache_ttl not in ( '', '5m', '1h' ) or (cache_ttl and not cache):
+				raise ValueError( 'A cache lifetime requires caching and must be 5m or 1h.' )
+			if thinking_display not in ( '', 'summarized', 'omitted' ) or (thinking_display and not reasoning):
+				raise ValueError( 'Select adaptive thinking before choosing its display.' )
+			if tool_choice is not None:
+				if not isinstance( tool_choice, dict ) or tool_choice.get( 'type' ) not in self.choice_options:
+					raise ValueError( 'Invalid Claude tool choice.' )
+				if reasoning and tool_choice[ 'type' ] in ( 'any', 'tool' ):
+					raise ValueError( 'Thinking does not support forced tool use.' )
+			if mcp_servers is not None:
+				if not isinstance( mcp_servers, list ) or any( not isinstance( server, dict ) for server in mcp_servers ):
+					raise TypeError( 'mcp_servers requires a list of server definitions.' )
+				names = { tool.get( 'mcp_server_name' ) for tool in tools or [ ] if tool.get( 'type' ) == 'mcp_toolset' }
+				if any( server.get( 'name' ) not in names for server in mcp_servers ):
+					raise ValueError( 'Each MCP server needs a matching mcp_toolset.' )
 			if model is not None:
 				self.model = model
 			self.instruct = instruct
@@ -402,6 +491,12 @@ class Chat( Claude ):
 			self.tools = tools if tools is not None else [ ]
 			self.history = history if history is not None else [ ]
 			self.cache = cache
+			self.tool_choice = tool_choice
+			self.stop_sequences = stop_sequences
+			self.cache_ttl = cache_ttl
+			self.thinking_display = thinking_display
+			self.container = container
+			self.mcp_servers = mcp_servers
 		except Error:
 			raise
 		except Exception as e:
@@ -416,15 +511,17 @@ class Chat( Claude ):
 		"""Prepare the current generation request.
 
 		Purpose:
-			Build the request from the settings stored by configure_options( ).
+			Check the output limit for manually configured requests before replacing the current turn.
 
 		Returns:
 			None: Updates the request on this instance.
 
 		Raises:
-			Error: Request construction fails.
+			Error: The output limit is invalid or request construction fails.
 		"""
 		try:
+			if type( self.max_tokens ) is not int or self.max_tokens <= 0:
+				raise ValueError( 'max_tokens must be a positive integer.' )
 			self.build_request( )
 		except Error:
 			raise
@@ -450,14 +547,20 @@ class Chat( Claude ):
 		self.tool_calls = [ block for block in blocks if block[ 'type' ] == 'tool_use' ]
 		self.usage = self.response[ 'usage' ]
 
-	def generate_text( self, prompt: str, model: str, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False ) -> str:
+	def generate_text( self, prompt: str | List[ Dict[ str, Any ] ], model: str, instruct: str = '',
+		max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None,
+		tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		cache: bool = False, tool_choice: Optional[ Dict[ str, Any ] ] = None,
+		stop_sequences: Optional[ List[ str ] ] = None, cache_ttl: str = '', thinking_display: str = '',
+		container: Optional[ str | Dict[ str, Any ] ] = None,
+		mcp_servers: Optional[ List[ Dict[ str, Any ] ] ] = None ) -> str:
 		"""Return generated text.
 
 		Purpose:
 			Submit the current turn and preserve usage and tool calls for the caller.
 
 		Args:
-			prompt (str): Nonblank user text.
+			prompt (str | List[ Dict[ str, Any ] ]): Nonblank text or user blocks including tool results.
 			model (str): Nonblank provider model identifier.
 			instruct (str): Optional system instructions, empty by default.
 			max_tokens (int): Positive output token limit, default 4096.
@@ -466,6 +569,12 @@ class Chat( Claude ):
 			tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions, or None to omit tools.
 			history (Optional[ List[ Dict[ str, Any ] ] ]): Prior provider messages, or None for a new conversation.
 			cache (bool): Enable ephemeral caching, disabled by default.
+			tool_choice (Optional[ Dict[ str, Any ] ]): Native tool selection policy. Defaults to None.
+			stop_sequences (Optional[ List[ str ] ]): Stop sequences for generation. Defaults to None.
+			cache_ttl (str): Cache lifetime of 5m or 1h, empty for the provider default. Defaults to ''.
+			thinking_display (str): Adaptive thinking display, summarized or omitted when specified. Defaults to ''.
+			container (Optional[ str | Dict[ str, Any ] ]): Execution container ID or container settings with skills. Defaults to None.
+			mcp_servers (Optional[ List[ Dict[ str, Any ] ] ]): Remote MCP server definitions paired with mcp_toolset tools. Defaults to None.
 
 		Returns:
 			str: Generated text.
@@ -476,11 +585,14 @@ class Chat( Claude ):
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			self.configure_options( instruct, max_tokens, reasoning, format, tools, history, cache, model=model )
+			self.configure_options( instruct, max_tokens, reasoning, format, tools, history, cache,
+				model=model, tool_choice=tool_choice, stop_sequences=stop_sequences, cache_ttl=cache_ttl,
+				thinking_display=thinking_display, container=container, mcp_servers=mcp_servers )
 			self.prompt = prompt
 			self.build_request( )
-			self.response = self.get_client( ).messages.create(
-				**self.request ).model_dump( mode='json' )
+			client = self.get_client( )
+			messages = client.beta.messages if self.mcp_servers else client.messages
+			self.response = messages.create( **self.request ).model_dump( mode='json' )
 			self.capture_response( )
 			return self.output_text
 		except Error:
@@ -493,14 +605,20 @@ class Chat( Claude ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def generate_text_stream( self, prompt: str, model: str, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False ) -> Iterator[ str ]:
+	def generate_text_stream( self, prompt: str | List[ Dict[ str, Any ] ], model: str, instruct: str = '',
+		max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None,
+		tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		cache: bool = False, tool_choice: Optional[ Dict[ str, Any ] ] = None,
+		stop_sequences: Optional[ List[ str ] ] = None, cache_ttl: str = '', thinking_display: str = '',
+		container: Optional[ str | Dict[ str, Any ] ] = None,
+		mcp_servers: Optional[ List[ Dict[ str, Any ] ] ] = None ) -> Iterator[ str ]:
 		"""Yield generated text fragments.
 
 		Purpose:
 			Stream visible output and retain metadata when the stream finishes.
 
 		Args:
-			prompt (str): Nonblank user text.
+			prompt (str | List[ Dict[ str, Any ] ]): Nonblank text or user blocks including tool results.
 			model (str): Nonblank provider model identifier.
 			instruct (str): Optional system instructions, empty by default.
 			max_tokens (int): Positive output token limit, default 4096.
@@ -509,6 +627,12 @@ class Chat( Claude ):
 			tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions, or None to omit tools.
 			history (Optional[ List[ Dict[ str, Any ] ] ]): Prior provider messages, or None for a new conversation.
 			cache (bool): Enable ephemeral caching, disabled by default.
+			tool_choice (Optional[ Dict[ str, Any ] ]): Native tool selection policy. Defaults to None.
+			stop_sequences (Optional[ List[ str ] ]): Stop sequences for generation. Defaults to None.
+			cache_ttl (str): Cache lifetime of 5m or 1h, empty for the provider default. Defaults to ''.
+			thinking_display (str): Adaptive thinking display, summarized or omitted when specified. Defaults to ''.
+			container (Optional[ str | Dict[ str, Any ] ]): Execution container ID or container settings with skills. Defaults to None.
+			mcp_servers (Optional[ List[ Dict[ str, Any ] ] ]): Remote MCP server definitions paired with mcp_toolset tools. Defaults to None.
 
 		Returns:
 			Iterator[ str ]: Generated text fragments.
@@ -519,10 +643,14 @@ class Chat( Claude ):
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			self.configure_options( instruct, max_tokens, reasoning, format, tools, history, cache, model=model )
+			self.configure_options( instruct, max_tokens, reasoning, format, tools, history, cache,
+				model=model, tool_choice=tool_choice, stop_sequences=stop_sequences, cache_ttl=cache_ttl,
+				thinking_display=thinking_display, container=container, mcp_servers=mcp_servers )
 			self.prompt = prompt
 			self.build_request( )
-			with self.get_client( ).messages.stream( **self.request ) as stream:
+			client = self.get_client( )
+			messages = client.beta.messages if self.mcp_servers else client.messages
+			with messages.stream( **self.request ) as stream:
 				yield from stream.text_stream
 				self.response = stream.get_final_message( ).model_dump( mode='json' )
 				self.capture_response( )
@@ -562,7 +690,7 @@ class Chat( Claude ):
 		"""Return function calls.
 
 		Purpose:
-			Read function calls from the latest generation.
+			Read client tool requests. Server tool activity remains in the response content.
 
 		Returns:
 			List[ Dict[ str, Any ] ]: Function calls.
@@ -701,9 +829,13 @@ class Images( Claude ):
 		try:
 			throw_if( 'text', text )
 			throw_if( 'path', path )
-			if not isinstance( path, str ) and (not isinstance( path, list ) or
-				any( not isinstance( item, str ) or not item.strip( ) for item in path )):
-				raise ValueError( 'path requires nonblank strings.' )
+			if isinstance( path, list ):
+				for image_path in path:
+					throw_if( 'image_path', image_path )
+					if not isinstance( image_path, str ):
+						raise TypeError( 'path requires strings.' )
+			elif not isinstance( path, str ):
+				raise TypeError( 'path requires a string or list of strings.' )
 			throw_if( 'model', model )
 			if not isinstance( instruct, str ):
 				raise TypeError( 'instruct must be a string.' )
@@ -1117,8 +1249,12 @@ class Files( Claude ):
 		"""
 		try:
 			throw_if( 'file_ids', file_ids )
-			if not isinstance( file_ids, list ) or any( not isinstance( item, str ) or not item.strip( ) for item in file_ids ):
-				raise ValueError( 'file_ids requires nonblank strings.' )
+			if not isinstance( file_ids, list ):
+				raise TypeError( 'file_ids requires a list.' )
+			for file_id in file_ids:
+				throw_if( 'file_id', file_id )
+				if not isinstance( file_id, str ):
+					raise TypeError( 'file_ids requires string identifiers.' )
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
 			if type( max_tokens ) is not int or max_tokens < 1:
@@ -1135,5 +1271,529 @@ class Files( Claude ):
 			exception.module = 'claude'
 			exception.cause = 'Files'
 			exception.method = 'survey( self, **args ) -> str'
+			Logger( ).write( exception )
+			raise exception from e
+
+class Batches( Claude ):
+	"""Wrap Claude batches operations.
+
+	Purpose:
+		Submit asynchronous message requests and retrieve their individual outcomes.
+
+	Attributes:
+		requests (Optional[ List[ Dict[ str, Any ] ] ]): Inline requests with custom identifiers and provider payloads.
+		batch_id (Optional[ str ]): Message batch identifier.
+		limit (Optional[ int ]): Number of results from 1 through 1000.
+		after_id (Optional[ str ]): Last batch ID on the previous page.
+	"""
+
+	requests: Optional[ List[ Dict[ str, Any ] ] ]
+	batch_id: Optional[ str ]
+	limit: Optional[ int ]
+	after_id: Optional[ str ]
+
+	def __init__( self ) -> None:
+		"""Initialize batches state.
+
+		Purpose:
+			Configure the inherited client and clear operation parameters.
+
+		Returns:
+			None.
+		"""
+		super( ).__init__( )
+		self.requests = None
+		self.batch_id = None
+		self.limit = None
+		self.after_id = None
+
+	def create( self, requests: List[ Dict[ str, Any ] ] ) -> Dict[ str, Any ]:
+		"""Submit a Claude message batch.
+
+		Purpose:
+			Schedule requests containing custom_id and Messages API params.
+
+		Args:
+			requests (List[ Dict[ str, Any ] ]): Inline requests with custom identifiers and provider payloads.
+
+		Returns:
+			Dict[ str, Any ]: Batch identifier and processing state.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'requests', requests )
+			if not isinstance( requests, list ) or any( not isinstance( item, dict ) for item in requests ):
+				raise TypeError( 'requests requires a list of dictionaries.' )
+			self.requests = requests
+			return self.get_client( ).messages.batches.create( requests=self.requests ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Batches'
+			exception.method = 'create( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def retrieve( self, batch_id: str ) -> Dict[ str, Any ]:
+		"""Inspect a batch.
+
+		Purpose:
+			Inspect a batch using its message batch identifier.
+
+		Args:
+			batch_id (str): Message batch identifier.
+
+		Returns:
+			Dict[ str, Any ]: Processing state and per-status counts.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'batch_id', batch_id )
+			self.batch_id = batch_id
+			return self.get_client( ).messages.batches.retrieve( message_batch_id=self.batch_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Batches'
+			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def cancel( self, batch_id: str ) -> Dict[ str, Any ]:
+		"""Request cancellation.
+
+		Purpose:
+			Request cancellation using its message batch identifier.
+
+		Args:
+			batch_id (str): Message batch identifier.
+
+		Returns:
+			Dict[ str, Any ]: Batch state while cancellation proceeds.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'batch_id', batch_id )
+			self.batch_id = batch_id
+			return self.get_client( ).messages.batches.cancel( message_batch_id=self.batch_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Batches'
+			exception.method = 'cancel( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def delete( self, batch_id: str ) -> Dict[ str, Any ]:
+		"""Delete a finished batch.
+
+		Purpose:
+			Delete a finished batch using its message batch identifier.
+
+		Args:
+			batch_id (str): Message batch identifier.
+
+		Returns:
+			Dict[ str, Any ]: Deletion confirmation.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'batch_id', batch_id )
+			self.batch_id = batch_id
+			return self.get_client( ).messages.batches.delete( message_batch_id=self.batch_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Batches'
+			exception.method = 'delete( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def list( self, limit: int = 20, after_id: str = '' ) -> Dict[ str, Any ]:
+		"""List message batches.
+
+		Purpose:
+			Read the first page or continue after a known batch.
+
+		Args:
+			limit (int): Number of results from 1 through 1000. Defaults to 20.
+			after_id (str): Last batch ID on the previous page. Defaults to ''.
+
+		Returns:
+			Dict[ str, Any ]: Batch page with pagination metadata.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			if type( limit ) is not int or not 1 <= limit <= 1000:
+				raise ValueError( 'Invalid limit.' )
+			if after_id != '':
+				throw_if( 'after_id', after_id )
+				if not isinstance( after_id, str ):
+					raise TypeError( 'after_id must be a string.' )
+			self.limit = limit
+			self.after_id = after_id
+			batches = self.get_client( ).messages.batches
+			if self.after_id:
+				return batches.list( limit=self.limit, after_id=self.after_id ).model_dump( mode='json' )
+			return batches.list( limit=self.limit ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Batches'
+			exception.method = 'list( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def results( self, batch_id: str ) -> Iterator[ Dict[ str, Any ] ]:
+		"""Stream completed batch results.
+
+		Purpose:
+			Read JSONL incrementally and release the response on early exit.
+
+		Args:
+			batch_id (str): Message batch identifier.
+
+		Returns:
+			Iterator[ Dict[ str, Any ] ]: Individual outcomes keyed by custom_id.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'batch_id', batch_id )
+			self.batch_id = batch_id
+			stream = self.get_client( ).messages.batches.results( message_batch_id=self.batch_id )
+			try:
+				for item in stream:
+					yield item.model_dump( mode='json' )
+			finally:
+				stream.close( )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Batches'
+			exception.method = 'results( self, **args ) -> Iterator[ Dict[ str, Any ] ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+class Skills( Claude ):
+	"""Wrap Claude skills operations.
+
+	Purpose:
+		Manage uploaded skill packages and their published versions.
+
+	Attributes:
+		files (Optional[ List[ tuple[ str, bytes ] ] ]): Skill files with relative paths rooted under one skill folder.
+		skill_id (Optional[ str ]): Skill identifier.
+		limit (Optional[ int ]): Number of results from 1 through 1000.
+		page (Optional[ str ]): Cursor from the previous page.
+		version (Optional[ str ]): Skill version identifier.
+	"""
+
+	files: Optional[ List[ tuple[ str, bytes ] ] ]
+	skill_id: Optional[ str ]
+	limit: Optional[ int ]
+	page: Optional[ str ]
+	version: Optional[ str ]
+
+	def __init__( self ) -> None:
+		"""Initialize skills state.
+
+		Purpose:
+			Configure the inherited client and clear operation parameters.
+
+		Returns:
+			None.
+		"""
+		super( ).__init__( )
+		self.files = None
+		self.skill_id = None
+		self.limit = None
+		self.page = None
+		self.version = None
+
+	def create( self, files: List[ tuple[ str, bytes ] ] ) -> Dict[ str, Any ]:
+		"""Upload a new skill.
+
+		Purpose:
+			Upload relative filename and byte pairs including SKILL.md.
+
+		Args:
+			files (List[ tuple[ str, bytes ] ]): Skill files with relative paths rooted under one skill folder.
+
+		Returns:
+			Dict[ str, Any ]: Created skill metadata.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'files', files )
+			self.files = files
+			return self.get_client( ).skills.create( files=self.files ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Skills'
+			exception.method = 'create( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def retrieve( self, skill_id: str ) -> Dict[ str, Any ]:
+		"""Retrieve a skill.
+
+		Purpose:
+			Read the selected skill by identifier.
+
+		Args:
+			skill_id (str): Skill identifier.
+
+		Returns:
+			Dict[ str, Any ]: Skill metadata.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'skill_id', skill_id )
+			self.skill_id = skill_id
+			return self.get_client( ).skills.retrieve( skill_id=self.skill_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Skills'
+			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def delete( self, skill_id: str ) -> Dict[ str, Any ]:
+		"""Delete a skill.
+
+		Purpose:
+			Remove the selected skill from the workspace.
+
+		Args:
+			skill_id (str): Skill identifier.
+
+		Returns:
+			Dict[ str, Any ]: Deletion confirmation.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'skill_id', skill_id )
+			self.skill_id = skill_id
+			return self.get_client( ).skills.delete( skill_id=self.skill_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Skills'
+			exception.method = 'delete( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def list( self, limit: int = 20, page: str = '' ) -> Dict[ str, Any ]:
+		"""List skills.
+
+		Purpose:
+			Continue from a prior page or read the first page.
+
+		Args:
+			limit (int): Number of results from 1 through 1000. Defaults to 20.
+			page (str): Cursor from the previous page. Defaults to ''.
+
+		Returns:
+			Dict[ str, Any ]: Page of skills and next cursor.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			if type( limit ) is not int or not 1 <= limit <= 1000:
+				raise ValueError( 'Invalid limit.' )
+			if page != '':
+				throw_if( 'page', page )
+				if not isinstance( page, str ):
+					raise TypeError( 'page must be a string.' )
+			self.limit = limit
+			self.page = page
+			resource = self.get_client( ).skills
+			if self.page:
+				return resource.list( limit=self.limit, page=self.page ).model_dump( mode='json' )
+			return resource.list( limit=self.limit ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Skills'
+			exception.method = 'list( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def create_version( self, skill_id: str, files: List[ tuple[ str, bytes ] ] ) -> Dict[ str, Any ]:
+		"""Publish a new skill version.
+
+		Purpose:
+			Upload a complete replacement package for an existing skill.
+
+		Args:
+			skill_id (str): Skill identifier.
+			files (List[ tuple[ str, bytes ] ]): Skill files with relative paths rooted under one skill folder.
+
+		Returns:
+			Dict[ str, Any ]: Published version metadata.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'skill_id', skill_id )
+			throw_if( 'files', files )
+			self.skill_id = skill_id
+			self.files = files
+			return self.get_client( ).skills.versions.create( skill_id=self.skill_id, files=self.files ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Skills'
+			exception.method = 'create_version( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def retrieve_version( self, skill_id: str, version: str ) -> Dict[ str, Any ]:
+		"""Retrieve a skill version.
+
+		Purpose:
+			Read the selected skill version by identifier.
+
+		Args:
+			skill_id (str): Skill identifier.
+			version (str): Skill version identifier.
+
+		Returns:
+			Dict[ str, Any ]: Skill Version metadata.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'skill_id', skill_id )
+			throw_if( 'version', version )
+			self.skill_id = skill_id
+			self.version = version
+			return self.get_client( ).skills.versions.retrieve( skill_id=self.skill_id, version=self.version ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Skills'
+			exception.method = 'retrieve_version( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def delete_version( self, skill_id: str, version: str ) -> Dict[ str, Any ]:
+		"""Delete a skill version.
+
+		Purpose:
+			Remove the selected skill version from the workspace.
+
+		Args:
+			skill_id (str): Skill identifier.
+			version (str): Skill version identifier.
+
+		Returns:
+			Dict[ str, Any ]: Deletion confirmation.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'skill_id', skill_id )
+			throw_if( 'version', version )
+			self.skill_id = skill_id
+			self.version = version
+			return self.get_client( ).skills.versions.delete( skill_id=self.skill_id, version=self.version ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Skills'
+			exception.method = 'delete_version( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def list_versions( self, skill_id: str, limit: int = 20, page: str = '' ) -> Dict[ str, Any ]:
+		"""List skill versions.
+
+		Purpose:
+			Continue from a prior page or read the first page.
+
+		Args:
+			skill_id (str): Skill identifier.
+			limit (int): Number of results from 1 through 1000. Defaults to 20.
+			page (str): Cursor from the previous page. Defaults to ''.
+
+		Returns:
+			Dict[ str, Any ]: Page of skill versions and next cursor.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'skill_id', skill_id )
+			if type( limit ) is not int or not 1 <= limit <= 1000:
+				raise ValueError( 'Invalid limit.' )
+			if page != '':
+				throw_if( 'page', page )
+				if not isinstance( page, str ):
+					raise TypeError( 'page must be a string.' )
+			self.skill_id = skill_id
+			self.limit = limit
+			self.page = page
+			resource = self.get_client( ).skills.versions
+			if self.page:
+				return resource.list( skill_id=self.skill_id, limit=self.limit, page=self.page ).model_dump( mode='json' )
+			return resource.list( skill_id=self.skill_id, limit=self.limit ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Skills'
+			exception.method = 'list_versions( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
 			raise exception from e

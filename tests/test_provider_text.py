@@ -100,7 +100,8 @@ def test_stream( provider ):
 			'choices': [ { 'index': 0, 'delta': { 'content': 'ok' }, 'finish_reason': 'stop' } ],
 			'usage': { 'prompt_tokens': 2, 'completion_tokens': 1, 'total_tokens': 3 } }
 		replies.append( 'data: ' + json.dumps( event ) + '\n\ndata: [DONE]\n\n' )
-	assert list( chat.generate_text_stream( 'hello', 'test', reasoning='high' ) ) == [ 'ok' ]
+	assert list( chat.generate_text_stream( 'hello', 'test', reasoning='high', stop_sequences=[ '\n\n' ] ) ) == [ 'ok' ]
+	assert calls[ 0 ][ 1 ][ 'stop_sequences' if module is claude else 'stop' ] == [ '\n\n' ]
 	assert len( calls ) == 1
 	assert calls[ 0 ][ 0 ].endswith( '/messages' if module is claude else '/chat/completions' )
 	assert chat.get_output_text( ) == 'ok'
@@ -194,9 +195,10 @@ def test_reasoning( provider ):
 	assert calls[ 0 ][ 0 ].endswith( '/messages' if module is claude else '/chat/completions' )
 
 @pytest.mark.parametrize( 'wrapper', [
-	claude.Claude, claude.Chat, claude.Images, claude.Files,
+	claude.Claude, claude.Chat, claude.Images, claude.Files, claude.Batches, claude.Skills,
 	mistral.Mistral, mistral.Chat, mistral.Images, mistral.Embeddings,
 	mistral.TTS, mistral.Transcription, mistral.Files, mistral.OCR, mistral.Libraries,
+	mistral.Batches, mistral.Skills, mistral.Classifiers, mistral.FIM, mistral.Agents, mistral.Conversations,
 ] )
 def test_provider_initialization( wrapper: type, monkeypatch: pytest.MonkeyPatch ) -> None:
 	"""Verify SDK binding without sending provider requests.
@@ -339,3 +341,28 @@ def test_required_argument_guards( module: object ) -> None:
 					if function in ( 'isinstance', 'type' ) and call.args:
 						assert ast.unparse( call.args[ 0 ] ) != arg.arg, label
 					assert function != f'{arg.arg}.strip', label
+
+@pytest.mark.parametrize( 'limit', [ 0, -1, False, 1.5 ] )
+def test_manual_token_limit( provider: tuple, limit: object ) -> None:
+	"""Reject invalid manually assigned output limits.
+
+	Purpose:
+		Protect the preceding turn when preparation fails before an SDK call.
+
+	Args:
+		provider (tuple): Offline client, wrapper and HTTP queues.
+		limit (object): Invalid output limit.
+
+	Returns:
+		None.
+	"""
+	_, chat, calls, _ = provider
+	chat.configure_options( model='test', max_tokens=64 )
+	chat.prompt = 'test'
+	chat.prepare_request( )
+	previous = chat.request
+	chat.max_tokens = limit
+	with pytest.raises( Error, match='max_tokens' ):
+		chat.prepare_request( )
+	assert chat.request is previous
+	assert not calls

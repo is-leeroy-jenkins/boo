@@ -1,14 +1,14 @@
 '''
 	******************************************************************************************
 	    Assembly:                Boo
-	    Filename:                ministral.py
+	    Filename:                mistral.py
 	    Author:                  Terry D. Eppler
 	    Created:                 12-20-2026
 
 	    Last Modified By:        Terry D. Eppler
 	    Last Modified On:        12-20-2026
 	******************************************************************************************
-	<copyright file="ministral.py" company="Terry D. Eppler">
+	<copyright file="mistral.py" company="Terry D. Eppler">
 
 	           Boo is a df analysis tool integrating various Generative GPT, GptText-Processing,
 	           and
@@ -39,7 +39,7 @@
 
 	</copyright>
 	<summary>
-	  Ministral text, media and document services for Boo.
+	  Mistral text, media and document services for Boo.
 	</summary>
 	******************************************************************************************
 '''
@@ -48,7 +48,7 @@ import base64
 import mimetypes
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
-from mistralai.client import Mistral
+from mistralai.client import Mistral as MistralClient
 from boogr import Error, Logger
 import config as cfg
 
@@ -86,12 +86,12 @@ class Mistral( ):
 
 	Attributes:
 		api_key (Optional[ str ]): Provider credential from config.py.
-		client (Optional[ Mistral ]): Configured SDK client when credentials exist.
+		client (Optional[ MistralClient ]): Configured SDK client when credentials exist.
 		model (Optional[ str ]): Current model identifier.
 	"""
 
 	api_key: Optional[ str ]
-	client: Optional[ Mistral ]
+	client: Optional[ MistralClient ]
 	model: Optional[ str ]
 
 	def __init__( self ) -> None:
@@ -104,17 +104,17 @@ class Mistral( ):
 			None.
 		"""
 		self.api_key = cfg.MISTRAL_API_KEY
-		self.client = Mistral( api_key=self.api_key ) if self.api_key else None
+		self.client = MistralClient( api_key=self.api_key ) if self.api_key else None
 		self.model = None
 
-	def get_client( self ) -> Mistral:
+	def get_client( self ) -> MistralClient:
 		"""Return the configured SDK client.
 
 		Purpose:
 			Report missing configuration only when a provider operation requires it.
 
 		Returns:
-			Mistral: The configured sdk client.
+			MistralClient: The configured SDK client.
 
 		Raises:
 			Error: If validation or provider processing fails.
@@ -127,9 +127,9 @@ class Mistral( ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
-			exception.cause = 'Ministral'
-			exception.method = 'get_client( self ) -> Mistral'
+			exception.module = 'mistral'
+			exception.cause = 'Mistral'
+			exception.method = 'get_client( self ) -> MistralClient'
 			Logger( ).write( exception )
 			raise exception from e
 
@@ -172,13 +172,15 @@ class Models( Mistral ):
 		try:
 			return [ item.model_dump( mode='json' ) for item in
 				self.get_client( ).models.list( ).data or [ ] ]
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Models'
 			exception.method = 'list( self ) -> List[ Dict[ str, Any ] ]'
 			Logger( ).write( exception )
-			raise exception 
+			raise exception from e
 
 	def retrieve( self, model: str ) -> Dict[ str, Any ]:
 		"""Return model metadata.
@@ -206,11 +208,11 @@ class Models( Mistral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Models'
 			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception 
+			raise exception from e
 
 	def load_metadata( self ) -> None:
 		"""Load the selected model.
@@ -371,11 +373,11 @@ class Chat( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Chat'
 			exception.method = 'supports_reasoning_model( self, **args ) -> bool'
 			Logger( ).write( exception )
-			raise exception 
+			raise exception from e
 
 	def reasoning_supported( self ) -> bool:
 		"""Read reasoning support.
@@ -484,11 +486,11 @@ class Chat( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Chat'
 			exception.method = 'count_tokens( self, **args ) -> int'
 			Logger( ).write( exception )
-			raise exception 
+			raise exception from e
 
 	def create_response( self, prompt: str, model: str, instruct: str='' ) -> Dict[ str, Any ]:
 		"""Return a stateless Responses API result.
@@ -530,11 +532,11 @@ class Chat( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Chat'
 			exception.method = 'create_response( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception 
+			raise exception from e
 
 	def prepare_request( self ) -> None:
 		"""Prepare the current generation request.
@@ -566,13 +568,15 @@ class Chat( Models ):
 				if not self.reasoning_supported( ):
 					raise ValueError( 'The selected model does not advertise reasoning mode.' )
 			self.build_request( )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Chat'
 			exception.method = 'prepare_request( self ) -> None'
 			Logger( ).write( exception )
-			raise exception 
+			raise exception from e
 
 	def capture_response( self ) -> str:
 		"""Collect text, usage and tool requests.
@@ -657,11 +661,11 @@ class Chat( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Chat'
 			exception.method = 'generate_text( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception 
+			raise exception from e
 
 	def generate_text_stream( self, prompt: str, model: str, instruct: str='',
 		max_tokens: int=4096, reasoning: str='', format: Optional[ Dict[ str, Any ] ] = None,
@@ -712,13 +716,15 @@ class Chat( Models ):
 					fragment = self.capture_response( )
 					if fragment:
 						yield fragment
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Chat'
 			exception.method = 'generate_text_stream( self, **args ) -> Iterator[ str ]'
 			Logger( ).write( exception )
-			raise exception 
+			raise exception from e
 
 	def get_output_text( self ) -> str:
 		"""Return visible text.
@@ -754,7 +760,7 @@ class Chat( Models ):
 		return self.tool_calls
 
 class Images( Models ):
-	"""Analyze images with Ministral.
+	"""Analyze images with Mistral.
 
 	Purpose:
 		Construct vision messages from local image data and retain provider results.
@@ -850,7 +856,7 @@ class Images( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Images'
 			exception.method = 'build_image_input( self ) -> List[ Dict[ str, Any ] ]'
 			Logger( ).write( exception )
@@ -908,7 +914,7 @@ class Images( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Images'
 			exception.method = 'analyze( self, **args ) -> str'
 			Logger( ).write( exception )
@@ -956,7 +962,7 @@ class Images( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Images'
 			exception.method = 'generate( self, **args ) -> bytes'
 			Logger( ).write( exception )
@@ -991,7 +997,7 @@ class Images( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Images'
 			exception.method = 'extract_image( self ) -> bytes'
 			Logger( ).write( exception )
@@ -1124,7 +1130,7 @@ class Embeddings( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Embeddings'
 			exception.method = 'create( self, **args ) -> List[ float ] | List[ List[ float ] ]'
 			Logger( ).write( exception )
@@ -1235,7 +1241,7 @@ class TTS( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'TTS'
 			exception.method = 'list_voices( self ) -> List[ str ]'
 			Logger( ).write( exception )
@@ -1296,7 +1302,7 @@ class TTS( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'TTS'
 			exception.method = 'create_speech( self, **args ) -> bytes'
 			Logger( ).write( exception )
@@ -1320,7 +1326,7 @@ class TTS( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'TTS'
 			exception.method = 'extract_audio( self ) -> bytes'
 			Logger( ).write( exception )
@@ -1417,7 +1423,7 @@ class Transcription( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Transcription'
 			exception.method = 'build_request( self ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -1459,7 +1465,7 @@ class Transcription( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Transcription'
 			exception.method = 'transcribe( self, **args ) -> str'
 			Logger( ).write( exception )
@@ -1509,7 +1515,7 @@ class Transcription( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Transcription'
 			exception.method = 'transcribe_stream( self, **args ) -> Iterator[ str ]'
 			Logger( ).write( exception )
@@ -1526,7 +1532,7 @@ class Transcription( Models ):
 		"""
 		return self.response
 
-class Files( Ministral ):
+class Files( Mistral ):
 	"""Manage provider files.
 
 	Purpose:
@@ -1617,7 +1623,7 @@ class Files( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'upload( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -1651,7 +1657,7 @@ class Files( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'list( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -1682,7 +1688,7 @@ class Files( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -1713,7 +1719,7 @@ class Files( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'delete( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -1748,7 +1754,7 @@ class Files( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'download( self, **args ) -> bytes'
 			Logger( ).write( exception )
@@ -1783,7 +1789,7 @@ class Files( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'get_signed_url( self, **args ) -> str'
 			Logger( ).write( exception )
@@ -1808,7 +1814,7 @@ class Files( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'build_document_block( self ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -1842,7 +1848,7 @@ class Files( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'answer( self ) -> str'
 			Logger( ).write( exception )
@@ -1884,7 +1890,7 @@ class Files( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'summarize( self, **args ) -> str'
 			Logger( ).write( exception )
@@ -1931,7 +1937,7 @@ class Files( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'search( self, **args ) -> str'
 			Logger( ).write( exception )
@@ -1976,7 +1982,7 @@ class Files( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'survey( self, **args ) -> str'
 			Logger( ).write( exception )
@@ -2082,7 +2088,7 @@ class OCR( Models ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'OCR'
 			exception.method = 'process( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -2143,7 +2149,7 @@ class OCR( Models ):
 		"""
 		return self.response.get( 'document_annotation' )
 
-class Libraries( Ministral ):
+class Libraries( Mistral ):
 	"""Manage Mistral document libraries.
 
 	Purpose:
@@ -2232,7 +2238,7 @@ class Libraries( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'create( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -2269,7 +2275,7 @@ class Libraries( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'list( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -2300,7 +2306,7 @@ class Libraries( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -2341,7 +2347,7 @@ class Libraries( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'update( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -2373,7 +2379,7 @@ class Libraries( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'delete( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -2412,7 +2418,7 @@ class Libraries( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'list_documents( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -2448,7 +2454,7 @@ class Libraries( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'retrieve_document( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -2485,7 +2491,7 @@ class Libraries( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'delete_document( self, **args ) -> bool'
 			Logger( ).write( exception )
@@ -2523,7 +2529,7 @@ class Libraries( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'add_document( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
@@ -2559,7 +2565,7 @@ class Libraries( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'answer( self ) -> str'
 			Logger( ).write( exception )
@@ -2601,7 +2607,7 @@ class Libraries( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'search( self, **args ) -> str'
 			Logger( ).write( exception )
@@ -2642,7 +2648,7 @@ class Libraries( Ministral ):
 			raise
 		except Exception as e:
 			exception = Error( e )
-			exception.module = 'ministral'
+			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'survey( self, **args ) -> str'
 			Logger( ).write( exception )

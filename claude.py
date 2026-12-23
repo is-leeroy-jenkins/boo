@@ -851,11 +851,11 @@ class Images( Claude ):
 				'messages': [ { 'role': 'user', 'content': blocks } ] }
 			if self.instruct:
 				self.request[ 'system' ] = self.instruct
-			self.response = self.get_client( ).messages.create( **self.request ).model_dump( mode='json' )
-			self.output_text = ''.join( block[ 'text' ] for block in self.response[ 'content' ] if block[ 'type' ] == 'text' )
+			self.response = self.get_client( ).messages.create(
+				**self.request ).model_dump( mode='json' )
+			self.output_text = ''.join( block[ 'text' ] for block in self.response[ 'content' ] if
+			block[ 'type' ] == 'text' )
 			return self.output_text
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'

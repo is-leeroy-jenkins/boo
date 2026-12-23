@@ -143,7 +143,7 @@ class Chat( Mistral ):
 		response (Dict[ str, Any ]): Last completed response or latest streamed event.
 		output_text (str): Generated text excluding reasoning blocks.
 		usage (Dict[ str, Any ]): Provider token counts.
-		tool_calls (List[ Dict[ str, Any ] ]): Requested function calls in provider format.
+		tool_calls (List[ Dict[ str, Any ] ]): Tool requests in provider format.
 		prompt (Optional[ str ]): Latest user input.
 		instruct (str): System instructions.
 		history (List[ Dict[ str, Any ] ]): Prior provider messages including tool results.
@@ -153,6 +153,10 @@ class Chat( Mistral ):
 		max_tokens (int): Maximum output length.
 		temperature (Optional[ float ]): Optional sampling temperature.
 		top_p (Optional[ float ]): Optional nucleus sampling probability.
+		tool_choice (Optional[ str | Dict[ str, Any ] ]): Native tool selection policy.
+		stop_sequences (Optional[ List[ str ] ]): Stop sequences for generation.
+		parallel_tool_calls (Optional[ bool ]): Allow concurrent function calls.
+		random_seed (Optional[ int ]): Nonnegative sampling seed.
 	"""
 
 	request: Dict[ str, Any ]
@@ -169,6 +173,10 @@ class Chat( Mistral ):
 	max_tokens: int
 	temperature: Optional[ float ]
 	top_p: Optional[ float ]
+	tool_choice: Optional[ str | Dict[ str, Any ] ]
+	stop_sequences: Optional[ List[ str ] ]
+	parallel_tool_calls: Optional[ bool ]
+	random_seed: Optional[ int ]
 
 	def __init__( self ) -> None:
 		"""Initialize provider state.
@@ -194,6 +202,10 @@ class Chat( Mistral ):
 		self.max_tokens = 4096
 		self.temperature = None
 		self.top_p = None
+		self.tool_choice = None
+		self.stop_sequences = None
+		self.parallel_tool_calls = None
+		self.random_seed = None
 
 	@property
 	def model_options( self ) -> List[ str ]:
@@ -230,6 +242,18 @@ class Chat( Mistral ):
 			List[ str ]: Supported tool options.
 		"""
 		return [ 'function' ]
+
+	@property
+	def choice_options( self ) -> List[ str ]:
+		"""Return tool selection modes.
+
+		Purpose:
+			Expose supported choices for chat requests.
+
+		Returns:
+			List[ str ]: Native tool selection modes.
+		"""
+		return [ 'auto', 'any', 'required', 'none' ]
 
 	@property
 	def format_options( self ) -> List[ str ]:
@@ -301,6 +325,14 @@ class Chat( Mistral ):
 			self.request[ 'reasoning_effort' ] = self.reasoning
 		if self.format:
 			self.request[ 'response_format' ] = self.build_response_format( )
+		if self.tool_choice is not None:
+			self.request[ 'tool_choice' ] = self.tool_choice
+		if self.stop_sequences:
+			self.request[ 'stop' ] = self.stop_sequences
+		if self.random_seed is not None:
+			self.request[ 'random_seed' ] = self.random_seed
+		if self.parallel_tool_calls is not None:
+			self.request[ 'parallel_tool_calls' ] = self.parallel_tool_calls
 		return self.request
 
 	def count_tokens( self, prompt: str, model: str, instruct: str='' ) -> int:
@@ -387,11 +419,11 @@ class Chat( Mistral ):
 			raise exception from e
 
 	def configure_options( self, instruct: str='', max_tokens: int = 4096, reasoning: str='',
-		format: Optional[ Dict[ str, Any ] ] = None,
-		tools: Optional[ List[ Dict[ str, Any ] ] ] = None,
-		history: Optional[ List[ Dict[ str, Any ] ] ] = None,
-		temperature: Optional[ float ] = None, top_p: Optional[ float ] = None,
-		model: Optional[ str ] = None ) -> None:
+		format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		history: Optional[ List[ Dict[ str, Any ] ] ] = None, temperature: Optional[ float ] = None,
+		top_p: Optional[ float ] = None, model: Optional[ str ] = None,
+		tool_choice: Optional[ str | Dict[ str, Any ] ] = None, stop_sequences: Optional[ List[ str ] ] = None,
+		parallel_tool_calls: Optional[ bool ] = None, random_seed: Optional[ int ] = None ) -> None:
 		"""Configure generation options for the selected model.
 
 		Purpose:
@@ -407,6 +439,10 @@ class Chat( Mistral ):
 			temperature (Optional[ float ]): Sampling temperature from 0 to 1, omitted by default.
 			top_p (Optional[ float ]): Nucleus probability from 0 to 1, omitted by default.
 			model (Optional[ str ]): Selected model, or None to keep the current selection.
+			tool_choice (Optional[ str | Dict[ str, Any ] ]): Native tool selection policy. Defaults to None.
+			stop_sequences (Optional[ List[ str ] ]): Stop sequences for generation. Defaults to None.
+			parallel_tool_calls (Optional[ bool ]): Allow concurrent function calls. Defaults to None.
+			random_seed (Optional[ int ]): Nonnegative sampling seed. Defaults to None.
 
 		Returns:
 			None: Stores the validated options for streaming or synchronous generation.
@@ -429,6 +465,17 @@ class Chat( Mistral ):
 			for value in (temperature, top_p):
 				if value is not None and (type( value ) not in (int, float) or not 0 <= value <= 1):
 					raise ValueError( 'temperature and top_p must be numbers between 0 and 1.' )
+			if stop_sequences is not None:
+				if not isinstance( stop_sequences, list ):
+					raise TypeError( 'stop_sequences requires a list.' )
+				if any( not isinstance( sequence, str ) or sequence == '' for sequence in stop_sequences ):
+					raise ValueError( 'Stop sequences must be nonempty strings.' )
+			if random_seed is not None and (type( random_seed ) is not int or random_seed < 0):
+				raise ValueError( 'random_seed must be a nonnegative integer.' )
+			if parallel_tool_calls is not None and not isinstance( parallel_tool_calls, bool ):
+				raise TypeError( 'parallel_tool_calls must be a boolean.' )
+			if tool_choice is not None and not isinstance( tool_choice, dict ) and tool_choice not in self.choice_options:
+				raise ValueError( 'Invalid Mistral tool choice.' )
 			if model is not None:
 				self.model = model
 			self.instruct = instruct
@@ -439,6 +486,10 @@ class Chat( Mistral ):
 			self.history = history if history is not None else [ ]
 			self.temperature = temperature
 			self.top_p = top_p
+			self.tool_choice = tool_choice
+			self.stop_sequences = stop_sequences
+			self.parallel_tool_calls = parallel_tool_calls
+			self.random_seed = random_seed
 		except Error:
 			raise
 		except Exception as e:
@@ -453,15 +504,17 @@ class Chat( Mistral ):
 		"""Prepare the current generation request.
 
 		Purpose:
-			Build the request from the settings stored by configure_options( ).
+			Check the output limit for manually configured requests before replacing the current turn.
 
 		Returns:
 			None: Updates the request on this instance.
 
 		Raises:
-			Error: Request construction fails.
+			Error: The output limit is invalid or request construction fails.
 		"""
 		try:
+			if type( self.max_tokens ) is not int or self.max_tokens <= 0:
+				raise ValueError( 'max_tokens must be a positive integer.' )
 			self.build_request( )
 		except Error:
 			raise
@@ -508,10 +561,10 @@ class Chat( Mistral ):
 
 	def generate_text( self, prompt: str, model: str, instruct: str='', max_tokens: int = 4096,
 		reasoning: str='', format: Optional[ Dict[ str, Any ] ] = None,
-		tools: Optional[ List[ Dict[ str, Any ] ] ] = None,
-		history: Optional[ List[ Dict[ str, Any ] ] ] = None,
-		temperature: Optional[ float ] = None,
-		top_p: Optional[ float ] = None ) -> str:
+		tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		temperature: Optional[ float ] = None, top_p: Optional[ float ] = None,
+		tool_choice: Optional[ str | Dict[ str, Any ] ] = None, stop_sequences: Optional[ List[ str ] ] = None,
+		parallel_tool_calls: Optional[ bool ] = None, random_seed: Optional[ int ] = None ) -> str:
 		"""Return generated text.
 
 		Purpose:
@@ -528,6 +581,10 @@ class Chat( Mistral ):
 			history (Optional[ List[ Dict[ str, Any ] ] ]): Prior provider messages, or None for a new conversation.
 			temperature (Optional[ float ]): Sampling temperature from 0 to 1, omitted by default.
 			top_p (Optional[ float ]): Nucleus probability from 0 to 1, omitted by default.
+			tool_choice (Optional[ str | Dict[ str, Any ] ]): Native tool selection policy. Defaults to None.
+			stop_sequences (Optional[ List[ str ] ]): Stop sequences for generation. Defaults to None.
+			parallel_tool_calls (Optional[ bool ]): Allow concurrent function calls. Defaults to None.
+			random_seed (Optional[ int ]): Nonnegative sampling seed. Defaults to None.
 
 		Returns:
 			str: Generated text.
@@ -538,8 +595,9 @@ class Chat( Mistral ):
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			self.configure_options( instruct, max_tokens, reasoning, format, tools,
-				history, temperature, top_p, model=model )
+			self.configure_options( instruct, max_tokens, reasoning, format, tools, history, temperature, top_p,
+				model=model, tool_choice=tool_choice, stop_sequences=stop_sequences,
+				parallel_tool_calls=parallel_tool_calls, random_seed=random_seed )
 			self.prompt = prompt
 			self.build_request( )
 			self.response = self.get_client( ).chat.complete( **self.request ).model_dump( mode='json' )
@@ -555,7 +613,12 @@ class Chat( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def generate_text_stream( self, prompt: str, model: str, instruct: str='', max_tokens: int = 4096, reasoning: str='', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None ) -> Iterator[ str ]:
+	def generate_text_stream( self, prompt: str, model: str, instruct: str='', max_tokens: int = 4096,
+		reasoning: str='', format: Optional[ Dict[ str, Any ] ] = None,
+		tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		temperature: Optional[ float ] = None, top_p: Optional[ float ] = None,
+		tool_choice: Optional[ str | Dict[ str, Any ] ] = None, stop_sequences: Optional[ List[ str ] ] = None,
+		parallel_tool_calls: Optional[ bool ] = None, random_seed: Optional[ int ] = None ) -> Iterator[ str ]:
 		"""Yield generated text fragments.
 
 		Purpose:
@@ -572,6 +635,10 @@ class Chat( Mistral ):
 			history (Optional[ List[ Dict[ str, Any ] ] ]): Prior provider messages, or None for a new conversation.
 			temperature (Optional[ float ]): Sampling temperature from 0 to 1, omitted by default.
 			top_p (Optional[ float ]): Nucleus probability from 0 to 1, omitted by default.
+			tool_choice (Optional[ str | Dict[ str, Any ] ]): Native tool selection policy. Defaults to None.
+			stop_sequences (Optional[ List[ str ] ]): Stop sequences for generation. Defaults to None.
+			parallel_tool_calls (Optional[ bool ]): Allow concurrent function calls. Defaults to None.
+			random_seed (Optional[ int ]): Nonnegative sampling seed. Defaults to None.
 
 		Returns:
 			Iterator[ str ]: Generated text fragments.
@@ -582,8 +649,9 @@ class Chat( Mistral ):
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			self.configure_options( instruct, max_tokens, reasoning, format,
-				tools, history, temperature, top_p, model=model )
+			self.configure_options( instruct, max_tokens, reasoning, format, tools, history, temperature, top_p,
+				model=model, tool_choice=tool_choice, stop_sequences=stop_sequences,
+				parallel_tool_calls=parallel_tool_calls, random_seed=random_seed )
 			self.prompt = prompt
 			self.build_request( )
 			with self.get_client( ).chat.stream( **self.request ) as stream:
@@ -592,6 +660,8 @@ class Chat( Mistral ):
 					fragment = self.capture_response( )
 					if fragment:
 						yield fragment
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
@@ -758,9 +828,13 @@ class Images( Mistral ):
 		try:
 			throw_if( 'text', text )
 			throw_if( 'path', path )
-			if not isinstance( path, str ) and (not isinstance( path, list ) or
-				any( not isinstance( item, str ) or not item.strip( ) for item in path )):
-				raise ValueError( 'path requires nonblank strings.' )
+			if isinstance( path, list ):
+				for image_path in path:
+					throw_if( 'image_path', image_path )
+					if not isinstance( image_path, str ):
+						raise TypeError( 'path requires strings.' )
+			elif not isinstance( path, str ):
+				raise TypeError( 'path requires a string or list of strings.' )
 			throw_if( 'model', model )
 			if not isinstance( instruct, str ):
 				raise TypeError( 'instruct must be a string.' )
@@ -955,8 +1029,8 @@ class Embeddings( Mistral ):
 			self.request[ 'output_dimension' ] = self.dimensions
 		return self.request
 
-	def create( self, text: str | List[ str ], model: str='mistral-embed', 
-		dimensions: Optional[ int ] = None, 
+	def create( self, text: str | List[ str ], model: str='mistral-embed',
+		dimensions: Optional[ int ] = None,
 		dtype: str='float' ) -> List[ float ] | List[ List[ float ] ]:
 		"""Create embeddings.
 
@@ -977,9 +1051,13 @@ class Embeddings( Mistral ):
 		"""
 		try:
 			throw_if( 'text', text )
-			if not isinstance( text, str ) and (not isinstance( text, list ) or
-				any( not isinstance( item, str ) or not item.strip( ) for item in text )):
-				raise ValueError( 'text requires nonblank strings.' )
+			if isinstance( text, list ):
+				for input_text in text:
+					throw_if( 'input_text', input_text )
+					if not isinstance( input_text, str ):
+						raise TypeError( 'text requires strings.' )
+			elif not isinstance( text, str ):
+				raise TypeError( 'text requires a string or list of strings.' )
 			throw_if( 'model', model )
 			if dimensions is not None and (type( dimensions ) is not int or dimensions <= 0):
 				raise ValueError( 'dimensions must be a positive integer.' )
@@ -1794,8 +1872,12 @@ class Files( Mistral ):
 		"""
 		try:
 			throw_if( 'file_ids', file_ids )
-			if not isinstance( file_ids, list ) or any( not isinstance( item, str ) or not item.strip( ) for item in file_ids ):
-				raise ValueError( 'file_ids requires nonblank strings.' )
+			if not isinstance( file_ids, list ):
+				raise TypeError( 'file_ids requires a list.' )
+			for file_id in file_ids:
+				throw_if( 'file_id', file_id )
+				if not isinstance( file_id, str ):
+					raise TypeError( 'file_ids requires string identifiers.' )
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
 			if type( max_tokens ) is not int or max_tokens < 1:
@@ -2081,8 +2163,10 @@ class Libraries( Mistral ):
 			Error: The provider cannot return the requested records.
 		"""
 		try:
-			if not isinstance( page_token, str ) or (page_token and not page_token.strip( )):
-				raise ValueError( 'Invalid library cursor.' )
+			if page_token != '':
+				throw_if( 'page_token', page_token )
+				if not isinstance( page_token, str ):
+					raise TypeError( 'page_token must be a string.' )
 			if type( page_size ) is not int or page_size < 1:
 				raise ValueError( 'Invalid page_size.' )
 			self.page_token = page_token
@@ -2422,8 +2506,12 @@ class Libraries( Mistral ):
 		"""
 		try:
 			throw_if( 'library_ids', library_ids )
-			if not isinstance( library_ids, list ) or any( not isinstance( item, str ) or not item.strip( ) for item in library_ids ):
-				raise ValueError( 'library_ids requires nonblank strings.' )
+			if not isinstance( library_ids, list ):
+				raise TypeError( 'library_ids requires a list.' )
+			for library_id in library_ids:
+				throw_if( 'library_id', library_id )
+				if not isinstance( library_id, str ):
+					raise TypeError( 'library_ids requires string identifiers.' )
 			throw_if( 'query', query )
 			throw_if( 'model', model )
 			self.library_ids = library_ids
@@ -2437,5 +2525,1338 @@ class Libraries( Mistral ):
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'survey( self, **args ) -> str'
+			Logger( ).write( exception )
+			raise exception from e
+
+class Batches( Mistral ):
+	"""Wrap Mistral batches operations.
+
+	Purpose:
+		Submit inline or file-based jobs and inspect their processing state.
+
+	Attributes:
+		requests (Optional[ List[ Dict[ str, Any ] ] ]): Inline requests with custom identifiers and provider payloads.
+		endpoint (Optional[ str ]): Batch endpoint path.
+		input_files (Optional[ List[ str ] ]): Uploaded JSONL file identifiers.
+		job_id (Optional[ str ]): Batch job identifier.
+		inline (Optional[ bool ]): Include completed outputs in the job record.
+		page (Optional[ int ]): Zero-based page number.
+		page_size (Optional[ int ]): Positive number of records per page.
+	"""
+
+	requests: Optional[ List[ Dict[ str, Any ] ] ]
+	endpoint: Optional[ str ]
+	input_files: Optional[ List[ str ] ]
+	job_id: Optional[ str ]
+	inline: Optional[ bool ]
+	page: Optional[ int ]
+	page_size: Optional[ int ]
+
+	def __init__( self ) -> None:
+		"""Initialize batches state.
+
+		Purpose:
+			Configure the inherited client and clear operation parameters.
+
+		Returns:
+			None.
+		"""
+		super( ).__init__( )
+		self.requests = None
+		self.endpoint = None
+		self.input_files = None
+		self.job_id = None
+		self.inline = None
+		self.page = None
+		self.page_size = None
+
+	def create( self, requests: List[ Dict[ str, Any ] ], model: str, endpoint: str = '/v1/chat/completions' ) -> Dict[ str, Any ]:
+		"""Submit inline requests.
+
+		Purpose:
+			Schedule native request bodies without uploading a JSONL file.
+
+		Args:
+			requests (List[ Dict[ str, Any ] ]): Inline requests with custom identifiers and provider payloads.
+			model (str): Provider model identifier.
+			endpoint (str): Batch endpoint path. Defaults to '/v1/chat/completions'.
+
+		Returns:
+			Dict[ str, Any ]: Submitted batch job.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'requests', requests )
+			if not isinstance( requests, list ) or any( not isinstance( item, dict ) for item in requests ):
+				raise TypeError( 'requests requires a list of dictionaries.' )
+			throw_if( 'model', model )
+			self.requests = requests
+			self.model = model
+			self.endpoint = endpoint
+			return self.get_client( ).batch.jobs.create( requests=self.requests, model=self.model, endpoint=self.endpoint ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Batches'
+			exception.method = 'create( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def create_from_files( self, input_files: List[ str ], model: str, endpoint: str = '/v1/chat/completions' ) -> Dict[ str, Any ]:
+		"""Submit uploaded batch files.
+
+		Purpose:
+			Schedule previously uploaded JSONL inputs.
+
+		Args:
+			input_files (List[ str ]): Uploaded JSONL file identifiers.
+			model (str): Provider model identifier.
+			endpoint (str): Batch endpoint path. Defaults to '/v1/chat/completions'.
+
+		Returns:
+			Dict[ str, Any ]: Submitted file-based job.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'input_files', input_files )
+			throw_if( 'model', model )
+			if not isinstance( input_files, list ):
+				raise TypeError( 'input_files requires a list.' )
+			for file_id in input_files:
+				throw_if( 'file_id', file_id )
+				if not isinstance( file_id, str ):
+					raise TypeError( 'File identifiers must be strings.' )
+			self.input_files = input_files
+			self.model = model
+			self.endpoint = endpoint
+			return self.get_client( ).batch.jobs.create( input_files=self.input_files, model=self.model, endpoint=self.endpoint ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Batches'
+			exception.method = 'create_from_files( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def retrieve( self, job_id: str, inline: bool = False ) -> Dict[ str, Any ]:
+		"""Inspect a batch job.
+
+		Purpose:
+			Read the output file reference or request inline results.
+
+		Args:
+			job_id (str): Batch job identifier.
+			inline (bool): Include completed outputs in the job record. Defaults to False.
+
+		Returns:
+			Dict[ str, Any ]: Job status and requested outputs.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'job_id', job_id )
+			if not isinstance( inline, bool ):
+				raise TypeError( 'inline must be a boolean.' )
+			self.job_id = job_id
+			self.inline = inline
+			return self.get_client( ).batch.jobs.get( job_id=self.job_id, inline=self.inline ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Batches'
+			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def list( self, page: int = 0, page_size: int = 100 ) -> Dict[ str, Any ]:
+		"""List batch jobs.
+
+		Purpose:
+			Read a page of workspace batch jobs.
+
+		Args:
+			page (int): Zero-based page number. Defaults to 0.
+			page_size (int): Positive number of records per page. Defaults to 100.
+
+		Returns:
+			Dict[ str, Any ]: Batch jobs and pagination metadata.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			if type( page ) is not int or page < 0:
+				raise ValueError( 'Invalid page.' )
+			if type( page_size ) is not int or page_size < 1:
+				raise ValueError( 'Invalid page_size.' )
+			self.page = page
+			self.page_size = page_size
+			return self.get_client( ).batch.jobs.list( page=self.page, page_size=self.page_size ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Batches'
+			exception.method = 'list( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def cancel( self, job_id: str ) -> Dict[ str, Any ]:
+		"""Cancel a running batch.
+
+		Purpose:
+			Stop processing outstanding requests for the selected job.
+
+		Args:
+			job_id (str): Batch job identifier.
+
+		Returns:
+			Dict[ str, Any ]: Updated job state.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'job_id', job_id )
+			self.job_id = job_id
+			return self.get_client( ).batch.jobs.cancel( job_id=self.job_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Batches'
+			exception.method = 'cancel( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def delete( self, job_id: str ) -> Dict[ str, Any ]:
+		"""Delete a batch job.
+
+		Purpose:
+			Remove the selected job from the workspace.
+
+		Args:
+			job_id (str): Batch job identifier.
+
+		Returns:
+			Dict[ str, Any ]: Deletion confirmation.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'job_id', job_id )
+			self.job_id = job_id
+			return self.get_client( ).batch.jobs.delete( job_id=self.job_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Batches'
+			exception.method = 'delete( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+class Skills( Mistral ):
+	"""Wrap Mistral skills operations.
+
+	Purpose:
+		Manage Mistral skill definitions and versions.
+
+	Attributes:
+		name (Optional[ str ]): Resource name.
+		definition (Optional[ Dict[ str, Any ] ]): Skill content with description, body and optional assets.
+		skill_id (Optional[ str ]): Skill identifier.
+		page_size (Optional[ int ]): Positive number of records per page.
+		page_token (Optional[ str ]): Cursor from the previous page.
+		version (Optional[ int ]): Skill version identifier.
+	"""
+
+	name: Optional[ str ]
+	definition: Optional[ Dict[ str, Any ] ]
+	skill_id: Optional[ str ]
+	page_size: Optional[ int ]
+	page_token: Optional[ str ]
+	version: Optional[ int ]
+
+	def __init__( self ) -> None:
+		"""Initialize skills state.
+
+		Purpose:
+			Configure the inherited client and clear operation parameters.
+
+		Returns:
+			None.
+		"""
+		super( ).__init__( )
+		self.name = None
+		self.definition = None
+		self.skill_id = None
+		self.page_size = None
+		self.page_token = None
+		self.version = None
+
+	def create( self, name: str, definition: Dict[ str, Any ] ) -> Dict[ str, Any ]:
+		"""Create a skill.
+
+		Purpose:
+			Publish the initial skill body and assets.
+
+		Args:
+			name (str): Resource name.
+			definition (Dict[ str, Any ]): Skill content with description, body and optional assets.
+
+		Returns:
+			Dict[ str, Any ]: New skill record.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'name', name )
+			throw_if( 'definition', definition )
+			self.name = name
+			self.definition = definition
+			return self.get_client( ).beta.skills.create( name=self.name, definition=self.definition ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Skills'
+			exception.method = 'create( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def retrieve( self, skill_id: str ) -> Dict[ str, Any ]:
+		"""Read a skill.
+
+		Purpose:
+			Load the latest version of the selected skill.
+
+		Args:
+			skill_id (str): Skill identifier.
+
+		Returns:
+			Dict[ str, Any ]: Current skill definition.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'skill_id', skill_id )
+			self.skill_id = skill_id
+			return self.get_client( ).beta.skills.get( skill_id=self.skill_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Skills'
+			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def list( self, page_size: int = 20, page_token: str = '' ) -> Dict[ str, Any ]:
+		"""List available skills.
+
+		Purpose:
+			Read skill metadata one page at a time.
+
+		Args:
+			page_size (int): Positive number of records per page. Defaults to 20.
+			page_token (str): Cursor from the previous page. Defaults to ''.
+
+		Returns:
+			Dict[ str, Any ]: Available skills and cursor or an empty dictionary for no content.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			if type( page_size ) is not int or page_size < 1:
+				raise ValueError( 'Invalid page_size.' )
+			if page_token != '':
+				throw_if( 'page_token', page_token )
+				if not isinstance( page_token, str ):
+					raise TypeError( 'page_token must be a string.' )
+			self.page_size = page_size
+			self.page_token = page_token
+			skills = self.get_client( ).beta.skills
+			if self.page_token:
+				page = skills.list( page_size=self.page_size, page_token=self.page_token )
+			else:
+				page = skills.list( page_size=self.page_size )
+			return page.result.model_dump( mode='json' ) if page is not None else { }
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Skills'
+			exception.method = 'list( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def delete( self, skill_id: str ) -> Dict[ str, Any ]:
+		"""Delete a skill.
+
+		Purpose:
+			Remove the selected skill from the workspace.
+
+		Args:
+			skill_id (str): Skill identifier.
+
+		Returns:
+			Dict[ str, Any ]: Deletion confirmation.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'skill_id', skill_id )
+			self.skill_id = skill_id
+			return self.get_client( ).beta.skills.delete( skill_id=self.skill_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Skills'
+			exception.method = 'delete( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def list_versions( self, skill_id: str ) -> Dict[ str, Any ]:
+		"""List skill versions.
+
+		Purpose:
+			Inspect revisions before selecting a specific version.
+
+		Args:
+			skill_id (str): Skill identifier.
+
+		Returns:
+			Dict[ str, Any ]: Available version records.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'skill_id', skill_id )
+			self.skill_id = skill_id
+			return self.get_client( ).beta.skills.list_versions( skill_id=self.skill_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Skills'
+			exception.method = 'list_versions( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def create_version( self, skill_id: str, definition: Dict[ str, Any ] ) -> Dict[ str, Any ]:
+		"""Publish a skill version.
+
+		Purpose:
+			Store an updated body and assets for the selected skill.
+
+		Args:
+			skill_id (str): Skill identifier.
+			definition (Dict[ str, Any ]): Skill content with description, body and optional assets.
+
+		Returns:
+			Dict[ str, Any ]: New version record.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'skill_id', skill_id )
+			throw_if( 'definition', definition )
+			self.skill_id = skill_id
+			self.definition = definition
+			return self.get_client( ).beta.skills.create_version( skill_id=self.skill_id, definition=self.definition ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Skills'
+			exception.method = 'create_version( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def retrieve_version( self, skill_id: str, version: int ) -> Dict[ str, Any ]:
+		"""Read a skill version.
+
+		Purpose:
+			Retrieve a specific revision by its positive version number.
+
+		Args:
+			skill_id (str): Skill identifier.
+			version (int): Skill version identifier.
+
+		Returns:
+			Dict[ str, Any ]: Versioned skill definition.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'skill_id', skill_id )
+			throw_if( 'version', version )
+			if type( version ) is not int or version < 1:
+				raise ValueError( 'Invalid version.' )
+			self.skill_id = skill_id
+			self.version = version
+			return self.get_client( ).beta.skills.get_version( skill_id=self.skill_id, version=self.version ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Skills'
+			exception.method = 'retrieve_version( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+class Classifiers( Mistral ):
+	"""Wrap Mistral classifiers operations.
+
+	Purpose:
+		Score text and conversations with moderation or custom classification models.
+
+	Attributes:
+		text (Optional[ str ]): Input text.
+		messages (Optional[ List[ Dict[ str, Any ] ] ]): Ordered chat messages.
+	"""
+
+	text: Optional[ str ]
+	messages: Optional[ List[ Dict[ str, Any ] ] ]
+
+	def __init__( self ) -> None:
+		"""Initialize classifiers state.
+
+		Purpose:
+			Configure the inherited client and clear operation parameters.
+
+		Returns:
+			None.
+		"""
+		super( ).__init__( )
+		self.text = None
+		self.messages = None
+
+	def moderate( self, text: str, model: str ) -> Dict[ str, Any ]:
+		"""Moderate a text input.
+
+		Purpose:
+			Score a single text using the selected model.
+
+		Args:
+			text (str): Input text.
+			model (str): Provider model identifier.
+
+		Returns:
+			Dict[ str, Any ]: Moderation scores for the input.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'text', text )
+			throw_if( 'model', model )
+			self.text = text
+			self.model = model
+			return self.get_client( ).classifiers.moderate( inputs=self.text, model=self.model ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Classifiers'
+			exception.method = 'moderate( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def moderate_chat( self, messages: List[ Dict[ str, Any ] ], model: str ) -> Dict[ str, Any ]:
+		"""Moderate a conversation.
+
+		Purpose:
+			Preserve roles when evaluating a conversation.
+
+		Args:
+			messages (List[ Dict[ str, Any ] ]): Ordered chat messages.
+			model (str): Provider model identifier.
+
+		Returns:
+			Dict[ str, Any ]: Moderation scores for the chat.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'messages', messages )
+			if not isinstance( messages, list ) or any( not isinstance( item, dict ) for item in messages ):
+				raise TypeError( 'messages requires a list of dictionaries.' )
+			throw_if( 'model', model )
+			self.messages = messages
+			self.model = model
+			return self.get_client( ).classifiers.moderate_chat( model=self.model, inputs=self.messages ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Classifiers'
+			exception.method = 'moderate_chat( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def classify( self, text: str, model: str ) -> Dict[ str, Any ]:
+		"""Classify a text input.
+
+		Purpose:
+			Score a single text using the selected model.
+
+		Args:
+			text (str): Input text.
+			model (str): Provider model identifier.
+
+		Returns:
+			Dict[ str, Any ]: Class predictions for the input.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'text', text )
+			throw_if( 'model', model )
+			self.text = text
+			self.model = model
+			return self.get_client( ).classifiers.classify( inputs=self.text, model=self.model ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Classifiers'
+			exception.method = 'classify( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def classify_chat( self, messages: List[ Dict[ str, Any ] ], model: str ) -> Dict[ str, Any ]:
+		"""Classify a conversation.
+
+		Purpose:
+			Preserve roles when evaluating a conversation.
+
+		Args:
+			messages (List[ Dict[ str, Any ] ]): Ordered chat messages.
+			model (str): Provider model identifier.
+
+		Returns:
+			Dict[ str, Any ]: Class predictions for the chat.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'messages', messages )
+			if not isinstance( messages, list ) or any( not isinstance( item, dict ) for item in messages ):
+				raise TypeError( 'messages requires a list of dictionaries.' )
+			throw_if( 'model', model )
+			self.messages = messages
+			self.model = model
+			return self.get_client( ).classifiers.classify_chat( model=self.model, input={ 'messages': self.messages } ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Classifiers'
+			exception.method = 'classify_chat( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+class FIM( Mistral ):
+	"""Wrap Mistral fim operations.
+
+	Purpose:
+		Complete source text between a prefix and suffix.
+
+	Attributes:
+		prompt (Optional[ str ]): Code before the insertion point.
+		suffix (Optional[ str ]): Text following the insertion point.
+		max_tokens (Optional[ int ]): Positive completion token limit.
+	"""
+
+	prompt: Optional[ str ]
+	suffix: Optional[ str ]
+	max_tokens: Optional[ int ]
+
+	def __init__( self ) -> None:
+		"""Initialize fim state.
+
+		Purpose:
+			Configure the inherited client and clear operation parameters.
+
+		Returns:
+			None.
+		"""
+		super( ).__init__( )
+		self.prompt = None
+		self.suffix = None
+		self.max_tokens = None
+
+	def complete( self, prompt: str, model: str, suffix: str = '', max_tokens: int = 256 ) -> Dict[ str, Any ]:
+		"""Fill a gap in code.
+
+		Purpose:
+			Preserve surrounding code when predicting the missing span.
+
+		Args:
+			prompt (str): Code before the insertion point.
+			model (str): Provider model identifier.
+			suffix (str): Text following the insertion point. Defaults to ''.
+			max_tokens (int): Positive completion token limit. Defaults to 256.
+
+		Returns:
+			Dict[ str, Any ]: Completion choices and token usage.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'prompt', prompt )
+			throw_if( 'model', model )
+			if type( max_tokens ) is not int or max_tokens < 1:
+				raise ValueError( 'Invalid max_tokens.' )
+			self.prompt = prompt
+			self.model = model
+			self.suffix = suffix
+			self.max_tokens = max_tokens
+			return self.get_client( ).fim.complete( prompt=self.prompt, model=self.model, suffix=self.suffix, max_tokens=self.max_tokens ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'FIM'
+			exception.method = 'complete( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def stream( self, prompt: str, model: str, suffix: str = '', max_tokens: int = 256 ) -> Iterator[ Dict[ str, Any ] ]:
+		"""Stream a code completion.
+
+		Purpose:
+			Yield incremental choices and usage as the model responds.
+
+		Args:
+			prompt (str): Code before the insertion point.
+			model (str): Provider model identifier.
+			suffix (str): Text following the insertion point. Defaults to ''.
+			max_tokens (int): Positive completion token limit. Defaults to 256.
+
+		Returns:
+			Iterator[ Dict[ str, Any ] ]: Individual completion events.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'prompt', prompt )
+			throw_if( 'model', model )
+			if type( max_tokens ) is not int or max_tokens < 1:
+				raise ValueError( 'Invalid max_tokens.' )
+			self.prompt = prompt
+			self.model = model
+			self.suffix = suffix
+			self.max_tokens = max_tokens
+			with self.get_client( ).fim.stream( model=self.model, prompt=self.prompt, suffix=self.suffix, max_tokens=self.max_tokens ) as stream:
+				for event in stream:
+					yield event.data.model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'FIM'
+			exception.method = 'stream( self, **args ) -> Iterator[ Dict[ str, Any ] ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+class Agents( Mistral ):
+	"""Wrap Mistral agents operations.
+
+	Purpose:
+		Manage reusable agents and inspect prior versions.
+
+	Attributes:
+		name (Optional[ str ]): Resource name.
+		instructions (Optional[ str ]): System instructions.
+		tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions.
+		agent_id (Optional[ str ]): Agent identifier.
+		page_size (Optional[ int ]): Positive number of records per page.
+		page_token (Optional[ str ]): Cursor from the previous page.
+		page (Optional[ int ]): Zero-based page number.
+	"""
+
+	name: Optional[ str ]
+	instructions: Optional[ str ]
+	tools: Optional[ List[ Dict[ str, Any ] ] ]
+	agent_id: Optional[ str ]
+	page_size: Optional[ int ]
+	page_token: Optional[ str ]
+	page: Optional[ int ]
+
+	def __init__( self ) -> None:
+		"""Initialize agents state.
+
+		Purpose:
+			Configure the inherited client and clear operation parameters.
+
+		Returns:
+			None.
+		"""
+		super( ).__init__( )
+		self.name = None
+		self.instructions = None
+		self.tools = None
+		self.agent_id = None
+		self.page_size = None
+		self.page_token = None
+		self.page = None
+
+	def create( self, name: str, model: str, instructions: str = '', tools: Optional[ List[ Dict[ str, Any ] ] ] = None ) -> Dict[ str, Any ]:
+		"""Create an agent.
+
+		Purpose:
+			Bind model instructions and tools to a reusable agent.
+
+		Args:
+			name (str): Resource name.
+			model (str): Provider model identifier.
+			instructions (str): System instructions. Defaults to ''.
+			tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions. Defaults to None.
+
+		Returns:
+			Dict[ str, Any ]: Agent configuration and identifier.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'name', name )
+			throw_if( 'model', model )
+			self.name = name
+			self.model = model
+			self.instructions = instructions
+			self.tools = tools
+			return self.get_client( ).beta.agents.create( name=self.name, model=self.model, instructions=self.instructions, tools=self.tools ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Agents'
+			exception.method = 'create( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def retrieve( self, agent_id: str ) -> Dict[ str, Any ]:
+		"""Read agent configuration.
+
+		Purpose:
+			Inspect the active version of an agent.
+
+		Args:
+			agent_id (str): Agent identifier.
+
+		Returns:
+			Dict[ str, Any ]: Agent details.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'agent_id', agent_id )
+			self.agent_id = agent_id
+			return self.get_client( ).beta.agents.get( agent_id=self.agent_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Agents'
+			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def update( self, agent_id: str, instructions: str ) -> Dict[ str, Any ]:
+		"""Revise agent instructions.
+
+		Purpose:
+			Change instructions without replacing the agent tools or model.
+
+		Args:
+			agent_id (str): Agent identifier.
+			instructions (str): System instructions.
+
+		Returns:
+			Dict[ str, Any ]: Updated agent configuration.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'agent_id', agent_id )
+			throw_if( 'instructions', instructions )
+			self.agent_id = agent_id
+			self.instructions = instructions
+			return self.get_client( ).beta.agents.update( agent_id=self.agent_id, instructions=self.instructions ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Agents'
+			exception.method = 'update( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def list( self, page_size: int = 20, page_token: str = '' ) -> Dict[ str, Any ]:
+		"""List available agents.
+
+		Purpose:
+			Read workspace agents one page at a time.
+
+		Args:
+			page_size (int): Positive number of records per page. Defaults to 20.
+			page_token (str): Cursor from the previous page. Defaults to ''.
+
+		Returns:
+			Dict[ str, Any ]: Agent records and next cursor or an empty dictionary for no content.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			if type( page_size ) is not int or page_size < 1:
+				raise ValueError( 'Invalid page_size.' )
+			if page_token != '':
+				throw_if( 'page_token', page_token )
+				if not isinstance( page_token, str ):
+					raise TypeError( 'page_token must be a string.' )
+			self.page_size = page_size
+			self.page_token = page_token
+			agents = self.get_client( ).beta.agents
+			if self.page_token:
+				page = agents.list_pages( page_size=self.page_size, page_token=self.page_token )
+			else:
+				page = agents.list_pages( page_size=self.page_size )
+			return page.result.model_dump( mode='json' ) if page is not None else { }
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Agents'
+			exception.method = 'list( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def list_versions( self, agent_id: str, page: int = 0, page_size: int = 20 ) -> List[ Dict[ str, Any ] ]:
+		"""List agent revisions.
+
+		Purpose:
+			Read one page of version history.
+
+		Args:
+			agent_id (str): Agent identifier.
+			page (int): Zero-based page number. Defaults to 0.
+			page_size (int): Positive number of records per page. Defaults to 20.
+
+		Returns:
+			List[ Dict[ str, Any ] ]: Requested page of agent configurations.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'agent_id', agent_id )
+			if type( page ) is not int or page < 0:
+				raise ValueError( 'Invalid page.' )
+			if type( page_size ) is not int or page_size < 1:
+				raise ValueError( 'Invalid page_size.' )
+			self.agent_id = agent_id
+			self.page = page
+			self.page_size = page_size
+			records = self.get_client( ).beta.agents.list_versions( agent_id=self.agent_id, page=self.page, page_size=self.page_size )
+			return [ record.model_dump( mode='json' ) for record in records ]
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Agents'
+			exception.method = 'list_versions( self, **args ) -> List[ Dict[ str, Any ] ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def delete( self, agent_id: str ) -> None:
+		"""Delete an agent.
+
+		Purpose:
+			Remove an agent by its identifier.
+
+		Args:
+			agent_id (str): Agent identifier.
+
+		Returns:
+			None: No response body.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'agent_id', agent_id )
+			self.agent_id = agent_id
+			self.get_client( ).beta.agents.delete( agent_id=self.agent_id )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Agents'
+			exception.method = 'delete( self, **args ) -> None'
+			Logger( ).write( exception )
+			raise exception from e
+
+class Conversations( Mistral ):
+	"""Wrap Mistral conversations operations.
+
+	Purpose:
+		Run model or agent conversations and retain structured tool results.
+
+	Attributes:
+		prompt (Optional[ str ]): User input.
+		instructions (Optional[ str ]): System instructions.
+		tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions.
+		store (Optional[ bool ]): Persist the conversation for subsequent turns.
+		agent_id (Optional[ str ]): Agent identifier.
+		conversation_id (Optional[ str ]): Stored conversation identifier.
+		page (Optional[ int ]): Zero-based page number.
+		page_size (Optional[ int ]): Positive number of records per page.
+	"""
+
+	prompt: Optional[ str ]
+	instructions: Optional[ str ]
+	tools: Optional[ List[ Dict[ str, Any ] ] ]
+	store: Optional[ bool ]
+	agent_id: Optional[ str ]
+	conversation_id: Optional[ str ]
+	page: Optional[ int ]
+	page_size: Optional[ int ]
+
+	def __init__( self ) -> None:
+		"""Initialize conversations state.
+
+		Purpose:
+			Configure the inherited client and clear operation parameters.
+
+		Returns:
+			None.
+		"""
+		super( ).__init__( )
+		self.prompt = None
+		self.instructions = None
+		self.tools = None
+		self.store = None
+		self.agent_id = None
+		self.conversation_id = None
+		self.page = None
+		self.page_size = None
+
+	def start( self, prompt: str, model: str, instructions: str = '', tools: Optional[ List[ Dict[ str, Any ] ] ] = None, store: bool = False ) -> Dict[ str, Any ]:
+		"""Start a model conversation.
+
+		Purpose:
+			Enable native tools including web search, connectors and code interpretation.
+
+		Args:
+			prompt (str): User input.
+			model (str): Provider model identifier.
+			instructions (str): System instructions. Defaults to ''.
+			tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions. Defaults to None.
+			store (bool): Persist the conversation for subsequent turns. Defaults to False.
+
+		Returns:
+			Dict[ str, Any ]: Conversation outputs and usage.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'prompt', prompt )
+			throw_if( 'model', model )
+			if not isinstance( store, bool ):
+				raise TypeError( 'store must be a boolean.' )
+			self.prompt = prompt
+			self.model = model
+			self.instructions = instructions
+			self.tools = tools
+			self.store = store
+			return self.get_client( ).beta.conversations.start( inputs=self.prompt, model=self.model,
+				instructions=self.instructions, tools=self.tools, store=self.store ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Conversations'
+			exception.method = 'start( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def start_agent( self, prompt: str, agent_id: str, store: bool = False ) -> Dict[ str, Any ]:
+		"""Start an agent conversation.
+
+		Purpose:
+			Run an existing agent with its configured model and tools.
+
+		Args:
+			prompt (str): User input.
+			agent_id (str): Agent identifier.
+			store (bool): Persist the conversation for subsequent turns. Defaults to False.
+
+		Returns:
+			Dict[ str, Any ]: Agent outputs and usage.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'prompt', prompt )
+			throw_if( 'agent_id', agent_id )
+			if not isinstance( store, bool ):
+				raise TypeError( 'store must be a boolean.' )
+			self.prompt = prompt
+			self.agent_id = agent_id
+			self.store = store
+			return self.get_client( ).beta.conversations.start( inputs=self.prompt, agent_id=self.agent_id,
+				store=self.store ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Conversations'
+			exception.method = 'start_agent( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def append( self, conversation_id: str, prompt: str, store: bool = True ) -> Dict[ str, Any ]:
+		"""Continue a stored conversation.
+
+		Purpose:
+			Reuse prior context with a follow-up prompt.
+
+		Args:
+			conversation_id (str): Stored conversation identifier.
+			prompt (str): User input.
+			store (bool): Persist the conversation for subsequent turns. Defaults to True.
+
+		Returns:
+			Dict[ str, Any ]: Next turn and usage.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'conversation_id', conversation_id )
+			throw_if( 'prompt', prompt )
+			if not isinstance( store, bool ):
+				raise TypeError( 'store must be a boolean.' )
+			self.conversation_id = conversation_id
+			self.prompt = prompt
+			self.store = store
+			return self.get_client( ).beta.conversations.append( conversation_id=self.conversation_id,
+				inputs=self.prompt, store=self.store ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Conversations'
+			exception.method = 'append( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def history( self, conversation_id: str ) -> Dict[ str, Any ]:
+		"""Retrieve conversation history.
+
+		Purpose:
+			Read the complete sequence of stored conversation entries.
+
+		Args:
+			conversation_id (str): Stored conversation identifier.
+
+		Returns:
+			Dict[ str, Any ]: Stored entries including tools.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'conversation_id', conversation_id )
+			self.conversation_id = conversation_id
+			return self.get_client( ).beta.conversations.get_history( conversation_id=self.conversation_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Conversations'
+			exception.method = 'history( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def messages( self, conversation_id: str ) -> Dict[ str, Any ]:
+		"""Retrieve conversation messages.
+
+		Purpose:
+			Read message history separately from tool executions.
+
+		Args:
+			conversation_id (str): Stored conversation identifier.
+
+		Returns:
+			Dict[ str, Any ]: Stored messages.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'conversation_id', conversation_id )
+			self.conversation_id = conversation_id
+			return self.get_client( ).beta.conversations.get_messages( conversation_id=self.conversation_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Conversations'
+			exception.method = 'messages( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def retrieve( self, conversation_id: str ) -> Dict[ str, Any ]:
+		"""Read conversation metadata.
+
+		Purpose:
+			Read settings without fetching the conversation messages.
+
+		Args:
+			conversation_id (str): Stored conversation identifier.
+
+		Returns:
+			Dict[ str, Any ]: Stored model or agent configuration.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'conversation_id', conversation_id )
+			self.conversation_id = conversation_id
+			return self.get_client( ).beta.conversations.get( conversation_id=self.conversation_id ).model_dump( mode='json' )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Conversations'
+			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def list( self, page: int = 0, page_size: int = 100 ) -> List[ Dict[ str, Any ] ]:
+		"""List stored conversations.
+
+		Purpose:
+			Inspect stored conversation identifiers and settings.
+
+		Args:
+			page (int): Zero-based page number. Defaults to 0.
+			page_size (int): Positive number of records per page. Defaults to 100.
+
+		Returns:
+			List[ Dict[ str, Any ] ]: Conversation metadata for one page.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			if type( page ) is not int or page < 0:
+				raise ValueError( 'Invalid page.' )
+			if type( page_size ) is not int or page_size < 1:
+				raise ValueError( 'Invalid page_size.' )
+			self.page = page
+			self.page_size = page_size
+			records = self.get_client( ).beta.conversations.list( page=self.page, page_size=self.page_size )
+			return [ record.model_dump( mode='json' ) for record in records ]
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Conversations'
+			exception.method = 'list( self, **args ) -> List[ Dict[ str, Any ] ]'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def delete( self, conversation_id: str ) -> None:
+		"""Delete a stored conversation.
+
+		Purpose:
+			Remove the stored conversation by identifier.
+
+		Args:
+			conversation_id (str): Stored conversation identifier.
+
+		Returns:
+			None: No response body.
+
+		Raises:
+			Error: Invalid input or a provider failure prevents this operation.
+		"""
+		try:
+			throw_if( 'conversation_id', conversation_id )
+			self.conversation_id = conversation_id
+			self.get_client( ).beta.conversations.delete( conversation_id=self.conversation_id )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Conversations'
+			exception.method = 'delete( self, **args ) -> None'
 			Logger( ).write( exception )
 			raise exception from e

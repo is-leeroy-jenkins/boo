@@ -130,7 +130,7 @@ class Claude( ):
 			exception.cause = 'Claude'
 			exception.method = 'get_client( self ) -> Anthropic'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 class Models( Claude ):
 	"""Discover available models and inspect their capabilities.
@@ -178,7 +178,7 @@ class Models( Claude ):
 			exception.cause = 'Models'
 			exception.method = 'list( self ) -> List[ Dict[ str, Any ] ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def retrieve( self, model: str ) -> Dict[ str, Any ]:
 		"""Return model metadata.
@@ -210,7 +210,7 @@ class Models( Claude ):
 			exception.cause = 'Models'
 			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def load_metadata( self ) -> None:
 		"""Load the selected model.
@@ -364,15 +364,13 @@ class Chat( Models ):
 			self.model = model
 			self.load_metadata( )
 			return self.reasoning_supported( )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Chat'
 			exception.method = 'supports_reasoning_model( self, **args ) -> bool'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def reasoning_supported( self ) -> bool:
 		"""Read reasoning support.
@@ -419,7 +417,8 @@ class Chat( Models ):
 		Returns:
 			List[ Dict[ str, Any ] ]: Native tool definitions.
 		"""
-		return [ { 'type': 'web_search_20250305', 'name': 'web_search' } if tool == { 'type': 'web_search' } else tool for tool in self.tools ]
+		return [ { 'type': 'web_search_20250305', 'name': 'web_search' } if tool == {
+			'type': 'web_search' } else tool for tool in self.tools ]
 
 	def build_thinking( self ) -> Dict[ str, Any ]:
 		"""Return adaptive thinking configuration.
@@ -445,7 +444,8 @@ class Chat( Models ):
 		self.output_text = ''
 		self.tool_calls = [ ]
 		self.usage = { }
-		self.request = { 'model': self.model, 'messages': self.build_input( ), 'max_tokens': self.max_tokens }
+		self.request = { 'model': self.model, 'messages': self.build_input( ),
+			'max_tokens': self.max_tokens }
 		if self.tools:
 			self.request[ 'tools' ] = self.build_tools( )
 		if self.instruct:
@@ -490,19 +490,18 @@ class Chat( Models ):
 			self.model = model
 			self.prompt = prompt
 			self.instruct = instruct
-			self.request = { 'model': self.model, 'messages': [ { 'role': 'user', 'content': self.prompt } ] }
+			self.request = { 'model': self.model,
+				'messages': [ { 'role': 'user', 'content': self.prompt } ] }
 			if self.instruct:
 				self.request[ 'system' ] = self.instruct
 			return self.get_client( ).messages.count_tokens( **self.request ).input_tokens
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Chat'
 			exception.method = 'count_tokens( self, **args ) -> int'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def prepare_request( self ) -> None:
 		"""Prepare the current generation request.
@@ -537,15 +536,13 @@ class Chat( Models ):
 					if not (effort.get( self.reasoning ) or { }).get( 'supported' ):
 						raise ValueError( 'The selected model does not support this effort.' )
 			self.build_request( )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Chat'
 			exception.method = 'prepare_request( self ) -> None'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def capture_response( self ) -> None:
 		"""Collect text, usage and tool requests.
@@ -561,7 +558,10 @@ class Chat( Models ):
 		self.tool_calls = [ block for block in blocks if block[ 'type' ] == 'tool_use' ]
 		self.usage = self.response[ 'usage' ]
 
-	def generate_text( self, prompt: str, model: str, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False ) -> str:
+	def generate_text( self, prompt: str, model: str, instruct: str = '', max_tokens: int=4096,
+		reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None,
+		tools: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False ) -> str:
 		"""Return generated text.
 
 		Purpose:
@@ -601,7 +601,8 @@ class Chat( Models ):
 			self.history = history if history is not None else [ ]
 			self.cache = cache
 			self.prepare_request( )
-			self.response = self.get_client( ).messages.create( **self.request ).model_dump( mode='json' )
+			self.response = self.get_client( ).messages.create(
+				**self.request ).model_dump( mode='json' )
 			self.capture_response( )
 			return self.output_text
 		except Error:
@@ -612,9 +613,13 @@ class Chat( Models ):
 			exception.cause = 'Chat'
 			exception.method = 'generate_text( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def generate_text_stream( self, prompt: str, model: str, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False ) -> Iterator[ str ]:
+	def generate_text_stream( self, prompt: str, model: str, instruct: str = '',
+		max_tokens: int=4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None,
+		tools: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		history: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		cache: bool = False ) -> Iterator[ str ]:
 		"""Yield generated text fragments.
 
 		Purpose:
@@ -658,15 +663,13 @@ class Chat( Models ):
 				yield from stream.text_stream
 				self.response = stream.get_final_message( ).model_dump( mode='json' )
 				self.capture_response( )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Chat'
 			exception.method = 'generate_text_stream( self, **args ) -> Iterator[ str ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def get_output_text( self ) -> str:
 		"""Return visible text.
@@ -710,7 +713,8 @@ class Chat( Models ):
 		Returns:
 			List[ Dict[ str, Any ] ]: Source citations.
 		"""
-		return [ citation for block in self.response.get( 'content', [ ] ) if block[ 'type' ] == 'text' for citation in block.get( 'citations' ) or [ ] ]
+		return [ citation for block in self.response.get( 'content', [ ] ) if
+			block[ 'type' ] == 'text' for citation in block.get( 'citations' ) or [ ] ]
 
 class Images( Models ):
 	"""Analyze images with Claude.
@@ -764,7 +768,8 @@ class Images( Models ):
 		Returns:
 			List[ str ]: Compatible model identifiers.
 		"""
-		return [ item[ 'id' ] for item in self.list( ) if ((item.get( 'capabilities' ) or { }).get( 'image_input' ) or { }).get( 'supported' ) ]
+		return [ item[ 'id' ] for item in self.list( ) if
+			((item.get( 'capabilities' ) or { }).get( 'image_input' ) or { }).get( 'supported' ) ]
 
 	@property
 	def mime_options( self ) -> List[ str ]:
@@ -797,19 +802,19 @@ class Images( Models ):
 				if mime not in self.mime_options:
 					raise ValueError( 'Unsupported image type.' )
 				data = base64.b64encode( Path( path ).read_bytes( ) ).decode( 'ascii' )
-				blocks.append( { 'type': 'image', 'source': { 'type': 'base64', 'media_type': mime, 'data': data } } )
+				blocks.append( { 'type': 'image',
+					'source': { 'type': 'base64', 'media_type': mime, 'data': data } } )
 			return blocks
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Images'
 			exception.method = 'build_image_input( self ) -> List[ Dict[ str, Any ] ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str = '', max_tokens: int = 4096 ) -> str:
+	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str = '',
+		max_tokens: int=4096 ) -> str:
 		"""Analyze one or more local images.
 
 		Purpose:
@@ -856,15 +861,13 @@ class Images( Models ):
 			self.response = self.get_client( ).messages.create( **self.request ).model_dump( mode='json' )
 			self.output_text = ''.join( block[ 'text' ] for block in self.response[ 'content' ] if block[ 'type' ] == 'text' )
 			return self.output_text
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Images'
 			exception.method = 'analyze( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def get_output_text( self ) -> str:
 		"""Read visible text.
@@ -952,17 +955,15 @@ class Files( Claude ):
 				raise TypeError( 'path must be a string.' )
 			self.path = path
 			return self.get_client( ).files.upload( file=Path( self.path ) ).model_dump( mode='json' )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Files'
 			exception.method = 'upload( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def list( self, limit: int = 100, page: str = '' ) -> Dict[ str, Any ]:
+	def list( self, limit: int=100, page: str = '' ) -> Dict[ str, Any ]:
 		"""List files.
 
 		Purpose:
@@ -989,15 +990,13 @@ class Files( Claude ):
 			if self.page:
 				self.request[ 'page' ] = self.page
 			return self.get_client( ).files.list( **self.request ).model_dump( mode='json' )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Files'
 			exception.method = 'list( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def retrieve( self, file_id: str ) -> Dict[ str, Any ]:
 		"""Retrieve a file.
@@ -1019,16 +1018,15 @@ class Files( Claude ):
 			if not isinstance( file_id, str ):
 				raise TypeError( 'file_id must be a string.' )
 			self.file_id = file_id
-			return self.get_client( ).files.retrieve_metadata( file_id=self.file_id ).model_dump( mode='json' )
-		except Error:
-			raise
+			return self.get_client( ).files.retrieve_metadata( 
+				file_id=self.file_id ).model_dump( mode='json' )
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Files'
 			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def delete( self, file_id: str ) -> Dict[ str, Any ]:
 		"""Delete a file.
@@ -1050,16 +1048,15 @@ class Files( Claude ):
 			if not isinstance( file_id, str ):
 				raise TypeError( 'file_id must be a string.' )
 			self.file_id = file_id
-			return self.get_client( ).files.delete( file_id=self.file_id ).model_dump( mode='json' )
-		except Error:
-			raise
+			return self.get_client( ).files.delete( 
+				file_id=self.file_id ).model_dump( mode='json' )
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Files'
 			exception.method = 'delete( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def download( self, file_id: str ) -> bytes:
 		"""Download a file.
@@ -1088,15 +1085,13 @@ class Files( Claude ):
 				return file.read( )
 			finally:
 				file.close( )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Files'
 			exception.method = 'download( self, **args ) -> bytes'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def build_document_block( self ) -> Dict[ str, Any ]:
 		"""Reference a document.
@@ -1112,15 +1107,13 @@ class Files( Claude ):
 		"""
 		try:
 			return { 'type': 'document', 'source': { 'type': 'file', 'file_id': self.file_id } }
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Files'
 			exception.method = 'build_document_block( self ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def answer( self ) -> str:
 		"""Answer a document question.
@@ -1143,19 +1136,18 @@ class Files( Claude ):
 			self.request = { 'model': self.model, 'max_tokens': self.max_tokens,
 				'messages': [ { 'role': 'user', 'content': blocks } ] }
 			self.response = self.get_client( ).messages.create( **self.request ).model_dump( mode='json' )
-			self.output_text = ''.join( block[ 'text' ] for block in self.response[ 'content' ] if block[ 'type' ] == 'text' )
+			self.output_text = ''.join( block[ 'text' ] for block in self.response[ 'content' ] if
+			block[ 'type' ] == 'text' )
 			return self.output_text
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Files'
 			exception.method = 'answer( self ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def summarize( self, file_id: str, model: str, max_tokens: int = 4096 ) -> str:
+	def summarize( self, file_id: str, model: str, max_tokens: int=4096 ) -> str:
 		"""Summarize a document.
 
 		Purpose:
@@ -1187,17 +1179,15 @@ class Files( Claude ):
 			self.file_ids = [ self.file_id ]
 			self.prompt = 'Summarize the selected document.'
 			return self.answer( )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Files'
 			exception.method = 'summarize( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def search( self, file_id: str, query: str, model: str, max_tokens: int = 4096 ) -> str:
+	def search( self, file_id: str, query: str, model: str, max_tokens: int=4096 ) -> str:
 		"""Query a document.
 
 		Purpose:
@@ -1234,17 +1224,15 @@ class Files( Claude ):
 			self.file_ids = [ self.file_id ]
 			self.prompt = self.query
 			return self.answer( )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Files'
 			exception.method = 'search( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def survey( self, file_ids: List[ str ], prompt: str, model: str, max_tokens: int = 4096 ) -> str:
+	def survey( self, file_ids: List[ str ], prompt: str, model: str, max_tokens: int=4096 ) -> str:
 		"""Survey multiple documents.
 
 		Purpose:
@@ -1279,12 +1267,10 @@ class Files( Claude ):
 			self.model = model
 			self.max_tokens = max_tokens
 			return self.answer( )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'
 			exception.cause = 'Files'
 			exception.method = 'survey( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception

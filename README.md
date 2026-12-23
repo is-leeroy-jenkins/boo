@@ -42,14 +42,6 @@ ___
 <table>
 <tr>
 
-<!-- AZURE -->
-<td align="center">
-<img width="190" height="1" alt=""><br>
-<a href="https://boo.lemonpond-4e3d1906.eastus.azurecontainerapps.io">
-<img src="https://img.shields.io/badge/Docker-App-2496ED?logo=docker&logoColor=white" alt="Docker App">
-</a>
-</td>
-
 <!-- STREAMLIT -->
 <td align="center">
 <img width="190" height="1" alt=""><br>

@@ -44,18 +44,20 @@
 	******************************************************************************************
 '''
 from __future__ import annotations
+
+import base64
 import json
 import os
-from pathlib import Path
-import tiktoken
-from openai import OpenAI
-from typing import Optional, List, Dict, Any
-from openai.types.responses import Response
-import base64
-from openai.types import CreateEmbeddingResponse, VectorStore, FileObject
-from boogr import Error, Logger
-import config as cfg
 import tempfile
+from pathlib import Path
+from typing import Optional, List, Dict, Any
+
+from openai import OpenAI
+from openai.types import CreateEmbeddingResponse
+from openai.types.responses import Response
+
+import config as cfg
+from boogr import Error, Logger
 
 def throw_if( name: str, value: object ) -> None:
 	"""Throw if.

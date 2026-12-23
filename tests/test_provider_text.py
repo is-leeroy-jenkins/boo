@@ -7,9 +7,9 @@ from anthropic import Anthropic
 from mistralai.client import Mistral
 from boogr import Error
 import claude
-import ministral
+import mistral
 
-@pytest.fixture( params=[ claude, ministral ] )
+@pytest.fixture( params=[ claude, mistral ] )
 def provider( request ):
 	"""Supply a real provider SDK with a queued, in-memory HTTP transport."""
 	module = request.param
@@ -141,9 +141,9 @@ def test_mistral_response( monkeypatch: pytest.MonkeyPatch ):
 			'output': [ { 'type': 'message', 'id': 'msg_1', 'status': 'completed', 'role': 'assistant',
 				'content': [ { 'type': 'output_text', 'text': 'ok', 'annotations': [ ] } ] } ] } )
 
-	monkeypatch.setattr( ministral.cfg, 'MISTRAL_API_KEY', None )
+	monkeypatch.setattr( mistral.cfg, 'MISTRAL_API_KEY', None )
 	with httpx2.Client( transport=httpx2.MockTransport( respond ) ) as client:
-		chat = ministral.Chat( )
+		chat = mistral.Chat( )
 		chat.client = Mistral( api_key='test', client=client )
 		assert chat.create_response( 'hello', 'test' )[ 'id' ] == 'resp_1'
 		assert chat.get_output_text( ) == 'ok'

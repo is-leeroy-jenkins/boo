@@ -53,7 +53,8 @@ def throw_if( name: str, value: object ) -> None:
 	"""Throw if.
 
 	Purpose:
-	    Validates that a required argument contains a usable value so failures occur before provider, filesystem, or parsing work begins.
+	    Validates that a required argument contains a usable value so failures occur before provider,
+	    filesystem, or parsing work begins.
 
 	Args:
 	    name (str): Argument name included in validation error messages.
@@ -74,7 +75,7 @@ def throw_if( name: str, value: object ) -> None:
 	if isinstance( value, (list, tuple, dict, set) ) and len( value ) == 0:
 		raise ValueError( f'Argument "{name}" cannot be empty!' )
 
-class Ministral( ):
+class Mistral( ):
 	"""Initialize the Mistral SDK from Boo configuration.
 
 	Purpose:
@@ -129,7 +130,7 @@ class Ministral( ):
 			Logger( ).write( exception )
 			raise exception from e
 
-class Models( Ministral ):
+class Models( Mistral ):
 	"""Discover available models and inspect their capabilities.
 
 	Purpose:
@@ -166,16 +167,15 @@ class Models( Ministral ):
 			Error: If validation or provider processing fails.
 		"""
 		try:
-			return [ item.model_dump( mode='json' ) for item in self.get_client( ).models.list( ).data or [ ] ]
-		except Error:
-			raise
+			return [ item.model_dump( mode='json' ) for item in
+				self.get_client( ).models.list( ).data or [ ] ]
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'ministral'
 			exception.cause = 'Models'
 			exception.method = 'list( self ) -> List[ Dict[ str, Any ] ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception 
 
 	def retrieve( self, model: str ) -> Dict[ str, Any ]:
 		"""Return model metadata.
@@ -207,7 +207,7 @@ class Models( Ministral ):
 			exception.cause = 'Models'
 			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception 
 
 	def load_metadata( self ) -> None:
 		"""Load the selected model.
@@ -372,7 +372,7 @@ class Chat( Models ):
 			exception.cause = 'Chat'
 			exception.method = 'supports_reasoning_model( self, **args ) -> bool'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception 
 
 	def reasoning_supported( self ) -> bool:
 		"""Read reasoning support.
@@ -446,7 +446,7 @@ class Chat( Models ):
 			self.request[ 'response_format' ] = self.build_response_format( )
 		return self.request
 
-	def count_tokens( self, prompt: str, model: str, instruct: str = '' ) -> int:
+	def count_tokens( self, prompt: str, model: str, instruct: str='' ) -> int:
 		"""Return the input token count.
 
 		Purpose:
@@ -485,9 +485,9 @@ class Chat( Models ):
 			exception.cause = 'Chat'
 			exception.method = 'count_tokens( self, **args ) -> int'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception 
 
-	def create_response( self, prompt: str, model: str, instruct: str = '' ) -> Dict[ str, Any ]:
+	def create_response( self, prompt: str, model: str, instruct: str='' ) -> Dict[ str, Any ]:
 		"""Return a stateless Responses API result.
 
 		Purpose:
@@ -531,7 +531,7 @@ class Chat( Models ):
 			exception.cause = 'Chat'
 			exception.method = 'create_response( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception 
 
 	def prepare_request( self ) -> None:
 		"""Prepare the current generation request.
@@ -561,17 +561,15 @@ class Chat( Models ):
 			if self.reasoning and self.reasoning != 'none':
 				self.load_metadata( )
 				if not self.reasoning_supported( ):
-					raise ValueError( 'The selected model does not advertise the requested reasoning mode.' )
+					raise ValueError( 'The selected model does not advertise reasoning mode.' )
 			self.build_request( )
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'ministral'
 			exception.cause = 'Chat'
 			exception.method = 'prepare_request( self ) -> None'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception 
 
 	def capture_response( self ) -> str:
 		"""Collect text, usage and tool requests.
@@ -606,7 +604,12 @@ class Chat( Models ):
 				target[ 'function' ][ 'arguments' ] += function[ 'arguments' ]
 		return content
 
-	def generate_text( self, prompt: str, model: str, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None ) -> str:
+	def generate_text( self, prompt: str, model: str, instruct: str='', max_tokens: int=4096,
+		reasoning: str='', format: Optional[ Dict[ str, Any ] ]=None,
+		tools: Optional[ List[ Dict[ str, Any ] ] ]=None,
+		history: Optional[ List[ Dict[ str, Any ] ] ]=None,
+		temperature: Optional[ float ]=None,
+		top_p: Optional[ float ]=None ) -> str:
 		"""Return generated text.
 
 		Purpose:
@@ -633,10 +636,6 @@ class Chat( Models ):
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			if not isinstance( model, str ):
-				raise TypeError( 'model must be a string.' )
-			if not isinstance( prompt, str ) or not isinstance( instruct, str ):
-				raise TypeError( 'prompt and instruct must be strings.' )
 			self.model = model
 			self.prompt = prompt
 			self.instruct = instruct
@@ -659,9 +658,14 @@ class Chat( Models ):
 			exception.cause = 'Chat'
 			exception.method = 'generate_text( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception 
 
-	def generate_text_stream( self, prompt: str, model: str, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None ) -> Iterator[ str ]:
+	def generate_text_stream( self, prompt: str, model: str, instruct: str='',
+		max_tokens: int=4096, reasoning: str='', format: Optional[ Dict[ str, Any ] ] = None,
+		tools: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		history: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		temperature: Optional[ float ] = None,
+		top_p: Optional[ float ] = None ) -> Iterator[ str ]:
 		"""Yield generated text fragments.
 
 		Purpose:
@@ -688,10 +692,6 @@ class Chat( Models ):
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			if not isinstance( model, str ):
-				raise TypeError( 'model must be a string.' )
-			if not isinstance( prompt, str ) or not isinstance( instruct, str ):
-				raise TypeError( 'prompt and instruct must be strings.' )
 			self.model = model
 			self.prompt = prompt
 			self.instruct = instruct
@@ -709,15 +709,13 @@ class Chat( Models ):
 					fragment = self.capture_response( )
 					if fragment:
 						yield fragment
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'ministral'
 			exception.cause = 'Chat'
 			exception.method = 'generate_text_stream( self, **args ) -> Iterator[ str ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception 
 
 	def get_output_text( self ) -> str:
 		"""Return visible text.

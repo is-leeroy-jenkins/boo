@@ -195,10 +195,10 @@ def test_reasoning( provider ):
 	assert calls[ 0 ][ 0 ].endswith( '/messages' if module is claude else '/chat/completions' )
 
 @pytest.mark.parametrize( 'wrapper', [
-	claude.Claude, claude.Chat, claude.Images, claude.Files, claude.Batches, claude.Skills,
+	claude.Claude, claude.Chat, claude.Images, claude.Files, claude.DocumentQnA,
 	mistral.Mistral, mistral.Chat, mistral.Images, mistral.Embeddings,
 	mistral.TTS, mistral.Transcription, mistral.Files, mistral.OCR, mistral.Libraries,
-	mistral.Batches, mistral.Skills, mistral.Classifiers, mistral.FIM, mistral.Agents, mistral.Conversations,
+	mistral.DocumentQnA,
 ] )
 def test_provider_initialization( wrapper: type, monkeypatch: pytest.MonkeyPatch ) -> None:
 	"""Verify SDK binding without sending provider requests.

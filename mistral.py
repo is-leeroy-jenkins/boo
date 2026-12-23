@@ -448,16 +448,15 @@ class Chat( Mistral ):
 		"""Prepare the current generation request.
 
 		Purpose:
-			Build a request from settings supplied directly on this instance.
+			Build the request from the settings stored by configure_options( ).
 
 		Returns:
 			None: Updates the request on this instance.
 
 		Raises:
-			Error: The current configuration is invalid or request construction fails.
+			Error: Request construction fails.
 		"""
 		try:
-			self.configure_options( self.instruct, self.max_tokens, self.reasoning, self.format, self.tools, self.history, self.temperature, self.top_p )
 			self.build_request( )
 		except Error:
 			raise
@@ -1098,13 +1097,14 @@ class TTS( Mistral ):
 		"""
 		try:
 			voices = [ ]
-			page = self.get_client( ).audio.voices.search( )
+			voices_api = self.get_client( ).audio.voices
+			page = voices_api.search( )
 			while page is not None:
 				voices.extend( voice.id for voice in page.result.data )
 				cursor = page.result.next_page_token
 				if not cursor:
 					break
-				page = self.get_client( ).audio.voices.search( page_token=cursor )
+				page = voices_api.search( page_token=cursor )
 			return voices
 		except Error:
 			raise

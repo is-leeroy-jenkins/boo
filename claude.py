@@ -130,7 +130,7 @@ class Claude( ):
 			exception.cause = 'Claude'
 			exception.method = 'get_client( self ) -> Anthropic'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 class Models( Claude ):
 	"""Discover available models and inspect their capabilities.
@@ -181,7 +181,7 @@ class Models( Claude ):
 			exception.cause = 'Models'
 			exception.method = 'list( self ) -> List[ Dict[ str, Any ] ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def retrieve( self, model: str ) -> Dict[ str, Any ]:
 		"""Return model metadata.
@@ -211,7 +211,7 @@ class Models( Claude ):
 			exception.cause = 'Models'
 			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def load_metadata( self ) -> None:
 		"""Load the selected model.
@@ -373,7 +373,7 @@ class Chat( Models ):
 			exception.cause = 'Chat'
 			exception.method = 'supports_reasoning_model( self, **args ) -> bool'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def reasoning_supported( self ) -> bool:
 		"""Read reasoning support.
@@ -504,9 +504,9 @@ class Chat( Models ):
 			exception.cause = 'Chat'
 			exception.method = 'count_tokens( self, **args ) -> int'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def configure_options( self, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False, model: Optional[ str ] = None ) -> None:
+	def configure_options( self, instruct: str = '', max_tokens: int=4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False, model: Optional[ str ] = None ) -> None:
 		"""Configure generation options for the selected model.
 
 		Purpose:
@@ -575,7 +575,7 @@ class Chat( Models ):
 			exception.cause = 'Chat'
 			exception.method = 'configure_options( self, **args ) -> None'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def prepare_request( self ) -> None:
 		"""Prepare the current generation request.
@@ -590,7 +590,8 @@ class Chat( Models ):
 			Error: The current configuration is invalid or request construction fails.
 		"""
 		try:
-			self.configure_options( self.instruct, self.max_tokens, self.reasoning, self.format, self.tools, self.history, self.cache )
+			self.configure_options( self.instruct, self.max_tokens, self.reasoning,
+				self.format, self.tools, self.history, self.cache )
 			self.build_request( )
 		except Error:
 			raise
@@ -600,7 +601,7 @@ class Chat( Models ):
 			exception.cause = 'Chat'
 			exception.method = 'prepare_request( self ) -> None'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def capture_response( self ) -> None:
 		"""Collect text, usage and tool requests.
@@ -616,7 +617,7 @@ class Chat( Models ):
 		self.tool_calls = [ block for block in blocks if block[ 'type' ] == 'tool_use' ]
 		self.usage = self.response[ 'usage' ]
 
-	def generate_text( self, prompt: str, model: str, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False ) -> str:
+	def generate_text( self, prompt: str, model: str, instruct: str = '', max_tokens: int=4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False ) -> str:
 		"""Return generated text.
 
 		Purpose:
@@ -657,9 +658,9 @@ class Chat( Models ):
 			exception.cause = 'Chat'
 			exception.method = 'generate_text( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def generate_text_stream( self, prompt: str, model: str, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False ) -> Iterator[ str ]:
+	def generate_text_stream( self, prompt: str, model: str, instruct: str = '', max_tokens: int=4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False ) -> Iterator[ str ]:
 		"""Yield generated text fragments.
 
 		Purpose:
@@ -700,7 +701,7 @@ class Chat( Models ):
 			exception.cause = 'Chat'
 			exception.method = 'generate_text_stream( self, **args ) -> Iterator[ str ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def get_output_text( self ) -> str:
 		"""Return visible text.
@@ -844,9 +845,9 @@ class Images( Models ):
 			exception.cause = 'Images'
 			exception.method = 'build_image_input( self ) -> List[ Dict[ str, Any ] ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str = '', max_tokens: int = 4096 ) -> str:
+	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str = '', max_tokens: int=4096 ) -> str:
 		"""Analyze one or more local images.
 
 		Purpose:
@@ -898,7 +899,7 @@ class Images( Models ):
 			exception.cause = 'Images'
 			exception.method = 'analyze( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def get_output_text( self ) -> str:
 		"""Read visible text.
@@ -994,9 +995,9 @@ class Files( Claude ):
 			exception.cause = 'Files'
 			exception.method = 'upload( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def list( self, limit: int = 100, page: str = '' ) -> Dict[ str, Any ]:
+	def list( self, limit: int=100, page: str = '' ) -> Dict[ str, Any ]:
 		"""List files.
 
 		Purpose:
@@ -1031,7 +1032,7 @@ class Files( Claude ):
 			exception.cause = 'Files'
 			exception.method = 'list( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def retrieve( self, file_id: str ) -> Dict[ str, Any ]:
 		"""Retrieve a file.
@@ -1063,7 +1064,7 @@ class Files( Claude ):
 			exception.cause = 'Files'
 			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def delete( self, file_id: str ) -> Dict[ str, Any ]:
 		"""Delete a file.
@@ -1095,7 +1096,7 @@ class Files( Claude ):
 			exception.cause = 'Files'
 			exception.method = 'delete( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def download( self, file_id: str ) -> bytes:
 		"""Download a file.
@@ -1132,7 +1133,7 @@ class Files( Claude ):
 			exception.cause = 'Files'
 			exception.method = 'download( self, **args ) -> bytes'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def build_document_block( self ) -> Dict[ str, Any ]:
 		"""Reference a document.
@@ -1156,7 +1157,7 @@ class Files( Claude ):
 			exception.cause = 'Files'
 			exception.method = 'build_document_block( self ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
 	def answer( self ) -> str:
 		"""Answer a document question.
@@ -1190,9 +1191,9 @@ class Files( Claude ):
 			exception.cause = 'Files'
 			exception.method = 'answer( self ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def summarize( self, file_id: str, model: str, max_tokens: int = 4096 ) -> str:
+	def summarize( self, file_id: str, model: str, max_tokens: int=4096 ) -> str:
 		"""Summarize a document.
 
 		Purpose:
@@ -1230,9 +1231,9 @@ class Files( Claude ):
 			exception.cause = 'Files'
 			exception.method = 'summarize( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def search( self, file_id: str, query: str, model: str, max_tokens: int = 4096 ) -> str:
+	def search( self, file_id: str, query: str, model: str, max_tokens: int=4096 ) -> str:
 		"""Query a document.
 
 		Purpose:
@@ -1273,9 +1274,9 @@ class Files( Claude ):
 			exception.cause = 'Files'
 			exception.method = 'search( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception
 
-	def survey( self, file_ids: List[ str ], prompt: str, model: str, max_tokens: int = 4096 ) -> str:
+	def survey( self, file_ids: List[ str ], prompt: str, model: str, max_tokens: int=4096 ) -> str:
 		"""Survey multiple documents.
 
 		Purpose:
@@ -1314,4 +1315,4 @@ class Files( Claude ):
 			exception.cause = 'Files'
 			exception.method = 'survey( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception from e
+			raise exception

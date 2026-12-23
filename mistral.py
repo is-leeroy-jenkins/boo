@@ -451,7 +451,7 @@ class Chat( Models ):
 			self.request[ 'response_format' ] = self.build_response_format( )
 		return self.request
 
-	def count_tokens( self, prompt: str, model: str, instruct: str = '' ) -> int:
+	def count_tokens( self, prompt: str, model: str, instruct: str='' ) -> int:
 		"""Return the input token count.
 
 		Purpose:
@@ -490,7 +490,7 @@ class Chat( Models ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def create_response( self, prompt: str, model: str, instruct: str = '' ) -> Dict[ str, Any ]:
+	def create_response( self, prompt: str, model: str, instruct: str='' ) -> Dict[ str, Any ]:
 		"""Return a stateless Responses API result.
 
 		Purpose:
@@ -534,7 +534,7 @@ class Chat( Models ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def configure_options( self, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None, model: Optional[ str ] = None ) -> None:
+	def configure_options( self, instruct: str='', max_tokens: int = 4096, reasoning: str='', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None, model: Optional[ str ] = None ) -> None:
 		"""Configure generation options for the selected model.
 
 		Purpose:
@@ -662,7 +662,7 @@ class Chat( Models ):
 				target[ 'function' ][ 'arguments' ] += function[ 'arguments' ]
 		return content
 
-	def generate_text( self, prompt: str, model: str, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None ) -> str:
+	def generate_text( self, prompt: str, model: str, instruct: str='', max_tokens: int = 4096, reasoning: str='', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None ) -> str:
 		"""Return generated text.
 
 		Purpose:
@@ -705,7 +705,7 @@ class Chat( Models ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def generate_text_stream( self, prompt: str, model: str, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None ) -> Iterator[ str ]:
+	def generate_text_stream( self, prompt: str, model: str, instruct: str='', max_tokens: int = 4096, reasoning: str='', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None ) -> Iterator[ str ]:
 		"""Yield generated text fragments.
 
 		Purpose:
@@ -887,7 +887,7 @@ class Images( Models ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str = '', max_tokens: int = 4096 ) -> str:
+	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str='', max_tokens: int = 4096 ) -> str:
 		"""Analyze one or more local images.
 
 		Purpose:
@@ -1106,7 +1106,9 @@ class Embeddings( Models ):
 			self.request[ 'output_dimension' ] = self.dimensions
 		return self.request
 
-	def create( self, text: str | List[ str ], model: str = 'mistral-embed', dimensions: Optional[ int ] = None, dtype: str = 'float' ) -> List[ float ] | List[ List[ float ] ]:
+	def create( self, text: str | List[ str ], model: str='mistral-embed', 
+		dimensions: Optional[ int ] = None, 
+		dtype: str='float' ) -> List[ float ] | List[ List[ float ] ]:
 		"""Create embeddings.
 
 		Purpose:
@@ -1275,7 +1277,7 @@ class TTS( Models ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def create_speech( self, text: str, model: str, voice: str, format: str = 'mp3' ) -> bytes:
+	def create_speech( self, text: str, model: str, voice: str, format: str='mp3' ) -> bytes:
 		"""Synthesize speech.
 
 		Purpose:
@@ -1439,7 +1441,7 @@ class Transcription( Models ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def transcribe( self, path: str, model: str, language: str = '' ) -> str:
+	def transcribe( self, path: str, model: str, language: str='' ) -> str:
 		"""Transcribe an audio recording.
 
 		Purpose:
@@ -1477,7 +1479,7 @@ class Transcription( Models ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def transcribe_stream( self, path: str, model: str, language: str = '' ) -> Iterator[ str ]:
+	def transcribe_stream( self, path: str, model: str, language: str='' ) -> Iterator[ str ]:
 		"""Stream transcription.
 
 		Purpose:
@@ -1594,7 +1596,7 @@ class Files( Mistral ):
 		self.purpose = None
 		self.expiry = 24
 
-	def upload( self, path: str, purpose: str = 'ocr' ) -> Dict[ str, Any ]:
+	def upload( self, path: str, purpose: str='ocr' ) -> Dict[ str, Any ]:
 		"""Upload a local file.
 
 		Purpose:
@@ -2030,7 +2032,7 @@ class OCR( Models ):
 		"""
 		return [ item[ 'id' ] for item in self.list( ) if (item.get( 'capabilities' ) or { }).get( 'ocr' ) ]
 
-	def process( self, file_id: str, model: str = 'mistral-ocr-latest', include_images: bool = False, table_format: str = 'markdown', schema: Optional[ Dict[ str, Any ] ] = None ) -> Dict[ str, Any ]:
+	def process( self, file_id: str, model: str='mistral-ocr-latest', include_images: bool = False, table_format: str='markdown', schema: Optional[ Dict[ str, Any ] ] = None ) -> Dict[ str, Any ]:
 		"""Run optical character recognition.
 
 		Purpose:
@@ -2197,7 +2199,7 @@ class Libraries( Mistral ):
 		self.query = None
 		self.output_text = ''
 
-	def create( self, name: str, description: str = '' ) -> Dict[ str, Any ]:
+	def create( self, name: str, description: str='' ) -> Dict[ str, Any ]:
 		"""Create a document library.
 
 		Purpose:
@@ -2230,7 +2232,7 @@ class Libraries( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def list( self, page_token: str = '', page_size: int = 100 ) -> Dict[ str, Any ]:
+	def list( self, page_token: str='', page_size: int = 100 ) -> Dict[ str, Any ]:
 		"""List libraries.
 
 		Purpose:

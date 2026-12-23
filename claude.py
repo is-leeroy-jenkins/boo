@@ -6,7 +6,7 @@
 	    Created:                 12-20-2026
 
 	    Last Modified By:        Terry D. Eppler
-	    Last Modified On:        12-20-2026
+	    Last Modified On:        12-22-2026
 	******************************************************************************************
 	<copyright file="claude.py" company="Terry D. Eppler">
 
@@ -132,111 +132,7 @@ class Claude( ):
 			Logger( ).write( exception )
 			raise exception from e
 
-class Models( Claude ):
-	"""Discover available models and inspect their capabilities.
-
-	Purpose:
-		List account models and retain the latest model record for capability checks.
-
-	Attributes:
-		metadata (Dict[ str, Any ]): Most recently retrieved model metadata.
-		_metadata_model (Optional[ str ]): Requested identifier for the cached record.
-	"""
-
-	metadata: Dict[ str, Any ]
-	_metadata_model: Optional[ str ]
-
-	def __init__( self ) -> None:
-		"""Initialize provider state.
-
-		Purpose:
-			Start with an empty model record until a model is requested.
-
-		Returns:
-			None.
-		"""
-		super( ).__init__( )
-		self.metadata = { }
-		self._metadata_model = None
-
-	def list( self ) -> List[ Dict[ str, Any ] ]:
-		"""Return model metadata records.
-
-		Purpose:
-			Read all pages available to the configured account.
-
-		Returns:
-			List[ Dict[ str, Any ] ]: Model metadata records.
-
-		Raises:
-			Error: The provider cannot return the requested records.
-		"""
-		try:
-			return [ item.model_dump( mode='json' ) for item in self.get_client( ).models.list( ) ]
-		except Error:
-			raise
-		except Exception as e:
-			exception = Error( e )
-			exception.module = 'claude'
-			exception.cause = 'Models'
-			exception.method = 'list( self ) -> List[ Dict[ str, Any ] ]'
-			Logger( ).write( exception )
-			raise exception from e
-
-	def retrieve( self, model: str ) -> Dict[ str, Any ]:
-		"""Return model metadata.
-
-		Purpose:
-			Refresh the cached capabilities for the requested model, even when the same model is selected.
-
-		Args:
-			model (str): Nonblank provider model identifier.
-
-		Returns:
-			Dict[ str, Any ]: Model metadata.
-
-		Raises:
-			Error: The identifier is invalid or the provider cannot retrieve the record.
-		"""
-		try:
-			throw_if( 'model', model )
-			self.model = model
-			self.load_metadata( )
-			return self.metadata
-		except Error:
-			raise
-		except Exception as e:
-			exception = Error( e )
-			exception.module = 'claude'
-			exception.cause = 'Models'
-			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
-			Logger( ).write( exception )
-			raise exception from e
-
-	def load_metadata( self ) -> None:
-		"""Load the selected model.
-
-		Purpose:
-			Store the SDK record for the current model identifier.
-
-		Returns:
-			None: Updates metadata on this instance.
-		"""
-		self.metadata = self.get_client( ).models.retrieve( model_id=self.model ).model_dump( mode='json' )
-		self._metadata_model = self.model
-
-	def get_capabilities( self ) -> Dict[ str, Any ]:
-		"""Return advertised model capabilities.
-
-		Purpose:
-			Read the last retrieved record without making an SDK call. Use retrieve to refresh it.
-
-		Returns:
-			Dict[ str, Any ]: Advertised model capabilities.
-		"""
-		return self.metadata.get( 'capabilities' ) or { }
-
-class Chat( Models ):
+class Chat( Claude ):
 	"""Generate text and retain structured provider results.
 
 	Purpose:
@@ -298,15 +194,15 @@ class Chat( Models ):
 
 	@property
 	def model_options( self ) -> List[ str ]:
-		"""Return available chat model identifiers.
+		"""Return local model choices.
 
 		Purpose:
-			Filter the provider catalog for usable text models.
+			Provide suggestions without querying the account or restricting caller-supplied IDs.
 
 		Returns:
-			List[ str ]: Available chat model identifiers.
+			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ item[ 'id' ] for item in self.list( ) if item.get( 'lifecycle' ) != 'retired' ]
+		return [ 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5', 'claude-fable-5-2' ]
 
 	@property
 	def reasoning_options( self ) -> List[ str ]:
@@ -343,51 +239,6 @@ class Chat( Models ):
 			List[ str ]: Supported format options.
 		"""
 		return [ 'text', 'json_schema' ]
-
-	def supports_reasoning_model( self, model: str ) -> bool:
-		"""Return reasoning support.
-
-		Purpose:
-			Inspect provider metadata for adaptive thinking.
-
-		Args:
-			model (str): Nonblank provider model identifier.
-
-		Returns:
-			bool: Reasoning support.
-
-		Raises:
-			Error: The model identifier is invalid or metadata lookup fails.
-		"""
-		try:
-			throw_if( 'model', model )
-			self.model = model
-			if self._metadata_model != self.model:
-				self.load_metadata( )
-			return self.reasoning_supported( )
-		except Error:
-			raise
-		except Exception as e:
-			exception = Error( e )
-			exception.module = 'claude'
-			exception.cause = 'Chat'
-			exception.method = 'supports_reasoning_model( self, **args ) -> bool'
-			Logger( ).write( exception )
-			raise exception from e
-
-	def reasoning_supported( self ) -> bool:
-		"""Read reasoning support.
-
-		Purpose:
-			Check the selected model's advertised thinking capabilities.
-
-		Returns:
-			bool: True when the loaded record advertises adaptive thinking.
-		"""
-		capabilities = self.get_capabilities( )
-		thinking = capabilities.get( 'thinking' ) or { }
-		modes = thinking.get( 'types' ) or { }
-		return (modes.get( 'adaptive' ) or { }).get( 'supported' ) is True
 
 	def build_input( self ) -> List[ Dict[ str, Any ] ]:
 		"""Return conversation messages.
@@ -510,7 +361,7 @@ class Chat( Models ):
 		"""Configure generation options for the selected model.
 
 		Purpose:
-			Check limits, message shapes and model capabilities before replacing the current settings.
+			Check local options and message shapes before storing settings for the selected model.
 
 		Args:
 			instruct (str): Optional system instructions, empty by default.
@@ -526,7 +377,7 @@ class Chat( Models ):
 			None: Stores the validated options for streaming or synchronous generation.
 
 		Raises:
-			Error: An option is invalid or the model cannot support the requested reasoning mode.
+			Error: The supplied options violate the local request constraints.
 		"""
 		try:
 			if not isinstance( instruct, str ):
@@ -542,24 +393,8 @@ class Chat( Models ):
 					raise TypeError( 'tools and history must be lists of dictionaries.' )
 			if not isinstance( cache, bool ):
 				raise TypeError( 'cache must be a boolean.' )
-			previous_model = self.model
-			previous_record = self._metadata_model, self.metadata
 			if model is not None:
 				self.model = model
-			try:
-				if reasoning:
-					if self._metadata_model != self.model:
-						self.load_metadata( )
-					if not self.reasoning_supported( ):
-						raise ValueError( 'The selected model does not advertise the requested reasoning mode.' )
-					if reasoning != 'adaptive':
-						effort = self.get_capabilities( ).get( 'effort' ) or { }
-						if not (effort.get( reasoning ) or { }).get( 'supported' ):
-							raise ValueError( 'The selected model does not support this effort.' )
-			except Exception:
-				self.model = previous_model
-				self._metadata_model, self.metadata = previous_record
-				raise
 			self.instruct = instruct
 			self.max_tokens = max_tokens
 			self.reasoning = reasoning
@@ -747,7 +582,7 @@ class Chat( Models ):
 		return [ citation for block in self.response.get( 'content', [ ] ) if
 			block[ 'type' ] == 'text' for citation in block.get( 'citations' ) or [ ] ]
 
-class Images( Models ):
+class Images( Claude ):
 	"""Analyze images with Claude.
 
 	Purpose:
@@ -791,16 +626,15 @@ class Images( Models ):
 
 	@property
 	def model_options( self ) -> List[ str ]:
-		"""List compatible model identifiers.
+		"""Return local model choices.
 
 		Purpose:
-			Expose the supported choices for this provider operation.
+			Provide suggestions without querying the account or restricting caller-supplied IDs.
 
 		Returns:
-			List[ str ]: Compatible model identifiers.
+			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ item[ 'id' ] for item in self.list( ) if
-			((item.get( 'capabilities' ) or { }).get( 'image_input' ) or { }).get( 'supported' ) ]
+		return [ 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5', 'claude-fable-5-2' ]
 
 	@property
 	def mime_options( self ) -> List[ str ]:
@@ -982,8 +816,6 @@ class Files( Claude ):
 		"""
 		try:
 			throw_if( 'path', path )
-			if not isinstance( path, str ):
-				raise TypeError( 'path must be a string.' )
 			self.path = path
 			return self.get_client( ).files.upload( file=Path( self.path ) ).model_dump( mode='json' )
 		except Error:
@@ -1050,8 +882,6 @@ class Files( Claude ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ):
-				raise TypeError( 'file_id must be a string.' )
 			self.file_id = file_id
 			return self.get_client( ).files.retrieve_metadata( 
 				file_id=self.file_id ).model_dump( mode='json' )
@@ -1082,8 +912,6 @@ class Files( Claude ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ):
-				raise TypeError( 'file_id must be a string.' )
 			self.file_id = file_id
 			return self.get_client( ).files.delete( 
 				file_id=self.file_id ).model_dump( mode='json' )
@@ -1114,8 +942,6 @@ class Files( Claude ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ):
-				raise TypeError( 'file_id must be a string.' )
 			self.file_id = file_id
 			if not self.get_client( ).files.retrieve_metadata( file_id=self.file_id ).downloadable:
 				raise ValueError( 'Only downloadable Claude artifacts can be retrieved.' )
@@ -1212,8 +1038,6 @@ class Files( Claude ):
 		try:
 			throw_if( 'file_id', file_id )
 			throw_if( 'model', model )
-			if not isinstance( file_id, str ):
-				raise TypeError( 'file_id must be a string.' )
 			if type( max_tokens ) is not int or max_tokens < 1:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_id = file_id
@@ -1254,8 +1078,6 @@ class Files( Claude ):
 			throw_if( 'file_id', file_id )
 			throw_if( 'query', query )
 			throw_if( 'model', model )
-			if not isinstance( file_id, str ):
-				raise TypeError( 'file_id must be a string.' )
 			if type( max_tokens ) is not int or max_tokens < 1:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_id = file_id

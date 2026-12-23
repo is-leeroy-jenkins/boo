@@ -1811,10 +1811,9 @@ class Skills( Claude ):
 			self.skill_id = skill_id
 			self.files = files
 			self.client = self.get_client( )
-			self.response = self.client.skills.versions.create( skill_id=self.skill_id, files=self.files ).model_dump( mode='json' )
+			self.response = self.client.skills.versions.create( skill_id=self.skill_id,
+				files=self.files ).model_dump( mode='json' )
 			return self.response
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'claude'

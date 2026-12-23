@@ -233,3 +233,42 @@ def test_file_cursor( transport: tuple ) -> None:
 	with pytest.raises( Error ):
 		files.list( limit=1001 )
 	assert len( calls ) == 2
+
+def test_rejected_media_options( transport: tuple ) -> None:
+	"""Check media option validation before state changes.
+
+	Purpose:
+		Prevent invalid embedding, speech and OCR options from replacing a prior selection.
+
+	Args:
+		transport (tuple): Offline clients and HTTP request history.
+
+	Returns:
+		None.
+	"""
+	_, client, calls, _ = transport
+	embeddings = mistral.Embeddings( )
+	embeddings.client = client
+	embeddings.text = 'original'
+	with pytest.raises( Error ):
+		embeddings.create( 'new', dimensions=True )
+	with pytest.raises( Error ):
+		embeddings.create( 'new', dtype='invalid' )
+	assert embeddings.text == 'original'
+
+	speech = mistral.TTS( )
+	speech.client = client
+	speech.voice = 'original'
+	with pytest.raises( Error ):
+		speech.create_speech( 'hello', 'test', 'new', format='invalid' )
+	assert speech.voice == 'original'
+
+	ocr = mistral.OCR( )
+	ocr.client = client
+	ocr.file_id = 'original'
+	with pytest.raises( Error ):
+		ocr.process( 'new', table_format='invalid' )
+	with pytest.raises( Error ):
+		ocr.process( 'new', schema={ } )
+	assert ocr.file_id == 'original'
+	assert not calls

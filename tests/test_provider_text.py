@@ -110,7 +110,7 @@ def test_discovery( provider ):
 			'lifecycle': 'active', 'capabilities': { 'thinking': { 'supported': True, 'types': { 'adaptive': { 'supported': True } } } } }
 	else:
 		model = { 'id': 'test', 'object': 'model', 'type': 'base', 'capabilities': { 'completion_chat': True, 'reasoning': True } }
-	replies.extend( [ { 'data': [ model ], 'has_more': False, 'object': 'list' }, model, model ] )
+	replies.extend( [ { 'data': [ model ], 'has_more': False, 'object': 'list' }, model ] )
 	assert chat.model_options == [ 'test' ]
 	assert chat.retrieve( 'test' )[ 'id' ] == 'test'
 	assert chat.supports_reasoning_model( 'test' )
@@ -175,3 +175,121 @@ def test_reasoning( provider ):
 		assert chat.generate_text( 'hello', 'test', reasoning='high', temperature=0.0 ) == 'ok'
 		assert calls[ 1 ][ 1 ][ 'reasoning_effort' ] == 'high'
 		assert calls[ 1 ][ 1 ][ 'temperature' ] == 0.0
+
+@pytest.mark.parametrize( 'wrapper', [
+	claude.Claude, claude.Models, claude.Chat, claude.Images, claude.Files,
+	mistral.Mistral, mistral.Models, mistral.Chat, mistral.Images, mistral.Embeddings,
+	mistral.TTS, mistral.Transcription, mistral.Files, mistral.OCR, mistral.Libraries,
+] )
+def test_provider_initialization( wrapper: type, monkeypatch: pytest.MonkeyPatch ) -> None:
+	"""Verify SDK binding without sending provider requests.
+
+	Purpose:
+		Exercise both credential paths and catch stale base classes or SDK name collisions.
+
+	Args:
+		wrapper (type): Provider class under test.
+		monkeypatch (pytest.MonkeyPatch): Isolated configuration overrides.
+
+	Returns:
+		None.
+	"""
+	is_claude = issubclass( wrapper, claude.Claude )
+	assert is_claude or issubclass( wrapper, mistral.Mistral )
+	module = claude if is_claude else mistral
+	key = 'ANTHROPIC_API_KEY' if is_claude else 'MISTRAL_API_KEY'
+	monkeypatch.setattr( module.cfg, key, None )
+	assert wrapper( ).client is None
+	monkeypatch.setattr( module.cfg, key, 'offline-test' )
+	instance = wrapper( )
+	assert instance.api_key == 'offline-test'
+	with instance.get_client( ) as client:
+		assert isinstance( client, Anthropic if is_claude else Mistral )
+
+def test_nested_error_logging( provider: tuple ) -> None:
+	"""Check propagation across nested streaming calls.
+
+	Purpose:
+		Ensure a missing credential produces one log entry with the original method and cause.
+
+	Args:
+		provider (tuple): SDK fixture with provider credentials disabled.
+
+	Returns:
+		None.
+	"""
+	module, _, calls, _ = provider
+	with patch.object( module.Logger, 'write' ) as write:
+		with pytest.raises( Error ) as failure:
+			list( module.Chat( ).generate_text_stream( 'hello', 'test', reasoning='high' ) )
+		error = failure.value
+		write.assert_called_once_with( error )
+		assert error.module == module.__name__
+		assert error.cause == ('Claude' if module is claude else 'Mistral')
+		assert error.method.startswith( 'get_client( self )' )
+		assert error.__cause__ is error.error
+		assert isinstance( error.error, ValueError )
+	assert not calls
+
+def test_model_cache_and_rollback( provider: tuple ) -> None:
+	"""Verify capability lookup and failed model changes.
+
+	Purpose:
+		Reuse metadata for a requested alias, restore prior state after a rejected change
+		and confirm that explicit retrieval still refreshes the cached record.
+
+	Args:
+		provider (tuple): SDK transport with queued model metadata.
+
+	Returns:
+		None.
+	"""
+	module, chat, calls, replies = provider
+	if module is claude:
+		supported = { 'thinking': { 'types': { 'adaptive': { 'supported': True } } },
+			'effort': { 'high': { 'supported': True } } }
+	else:
+		supported = { 'reasoning': True }
+	model = { 'id': 'canonical', 'type': 'model' if module is claude else 'base', 'capabilities': supported }
+	replies.extend( [ model, dict( model, id='other', capabilities={ } ), model ] )
+	chat.configure_options( model='alias', reasoning='high', max_tokens=256 )
+	chat.prepare_request( )
+	assert chat.supports_reasoning_model( 'alias' )
+	assert len( calls ) == 1
+	previous = chat.metadata
+	with pytest.raises( Error ) as failure:
+		chat.generate_text( 'new question', 'other', reasoning='high', max_tokens=128 )
+	assert isinstance( failure.value.error, ValueError )
+	assert chat.model == 'alias'
+	assert chat.metadata is previous
+	assert chat.max_tokens == 256
+	assert chat.supports_reasoning_model( 'alias' )
+	assert len( calls ) == 2
+	assert chat.retrieve( 'alias' )[ 'id' ] == 'canonical'
+	assert len( calls ) == 3
+	assert not replies
+
+def test_invalid_generation_state( provider: tuple ) -> None:
+	"""Protect a previously configured turn from invalid options.
+
+	Purpose:
+		Check synchronous and streaming failures before any network request.
+
+	Args:
+		provider (tuple): Provider and its offline chat client.
+
+	Returns:
+		None.
+	"""
+	_, chat, calls, _ = provider
+	chat.configure_options( model='known', max_tokens=128, instruct='brief' )
+	chat.prompt = 'original'
+	chat.prepare_request( )
+	previous = chat.request
+	with pytest.raises( Error ):
+		chat.generate_text( 'new', 'other', history=[ None ] )
+	with pytest.raises( Error ):
+		list( chat.generate_text_stream( 'new', 'other', max_tokens=False ) )
+	assert chat.request is previous
+	assert (chat.model, chat.prompt, chat.max_tokens, chat.instruct) == ('known', 'original', 128, 'brief')
+	assert not calls

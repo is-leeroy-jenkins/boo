@@ -275,7 +275,8 @@ GPT_MODES = [
 		'Export'
 ]
 
-GPT_GENERATION = [ 'gpt-image-1.5', 'dall-e-2', 'dall-e-3', 'gpt-image-1', 'gpt-image-1-mini' ]
+GPT_GENERATION = [ 'gpt-image-1.5', 'dall-e-2', 'dall-e-3',
+	'gpt-image-1', 'gpt-image-1-mini' ]
 
 GPT_ANALYSIS = [ 'gpt-5.2', 'gpt-5.1', 'gpt-5', 'gpt-5-nano', 'gpt-image-1', 'gpt-image-1-mini',
                  'gpt-5-mini', 'gpt-5-nano', 'gpt-4.1-mini', 'gpt-4.1-nano', ]
@@ -283,21 +284,15 @@ GPT_ANALYSIS = [ 'gpt-5.2', 'gpt-5.1', 'gpt-5', 'gpt-5-nano', 'gpt-image-1', 'gp
 GPT_EDITING = [ 'gpt-image-1.5', 'gpt-image-1', 'gpt-image-1-mini', 'chatgpt-image-latest',
                 'dall-e-2' ]
 
-GPT_REASONING_MODELS = [ 'gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'gpt-4o', 'gpt-4.1', 'gpt-4.1-mini' ]
+GPT_REASONING_MODELS = [ 'gpt-5', 'gpt-5-mini', 'gpt-5-nano', 'gpt-4o',
+	'gpt-4.1', 'gpt-4.1-mini' ]
 
 # ---------------- GROK CONFIG ------------------
 
 GROK_LOGO = r'resources/images/grok.png'
 
-GROK_MODES = [ 'Text',
-               'Images',
-               'Audio',
-               'Document Q&A',
-               'Files',
-               'Collections',
-               'Prompt Engineering',
-               'Data Management',
-               'Export' ]
+GROK_MODES = [ 'Text', 'Images', 'Audio', 'Document Q&A', 'Files', 'Collections',
+	'Prompt Engineering', 'Data Management', 'Export' ]
 
 GROK_GENERATION = [ 'grok-imagine-image', 'grok-2-image-1212' ]
 
@@ -306,137 +301,58 @@ GROK_ANALYSIS = [ 'grok-4.20', 'grok-4', 'grok-4-latest' ]
 GROK_EDITING = [ 'grok-imagine-image' ]
 
 GROK_COLLECTIONS = { 'DoD Regulations': 'collection_a7973fd2-a336-4ed0-a495-4ffa947041c6',
-                     'Federal Financial Data': 'collection_e28cdcc2-a9e5-430a-bdf5-94fbaf44b6a4',
-                     'Army Techniques Publications': 'collection_bbcf0fe6-7568-4a76-bb2a-1ff100ecd585',
-                     'Army Style Guides': 'collection_fcf99d97-2512-42ed-bd18-d85bfb8e1cba',
-                     'Army Field Manuals': 'collection_6e334f5c-2557-42ef-9719-545f23049106',
-                     'DoD Data': 'collection_137a5ed3-2f20-4082-bf44-73df43a356a4',
-                     'DoD Regulations': 'collection_a7973fd2-a336-4ed0-a495-4ffa947041c6',
-                     'Federal Financial Regulations': 'collection_9195d847-03a1-443c-9240-294c64dd01e2',
-                     'Explanatory Statements': 'collection_41dc3374-24d0-4692-819c-59e3d7b11b93',
-                     'Public Laws': 'collection_c1d0b83e-2f59-4f10-9cf7-51392b490fee',
-                     'Governance': 'collection_a01f0ed0-37a9-4323-8691-9a9de9d7053a' }
+	'Federal Financial Data': 'collection_e28cdcc2-a9e5-430a-bdf5-94fbaf44b6a4',
+	'Army Techniques Publications': 'collection_bbcf0fe6-7568-4a76-bb2a-1ff100ecd585',
+	'Army Style Guides': 'collection_fcf99d97-2512-42ed-bd18-d85bfb8e1cba',
+	'Army Field Manuals': 'collection_6e334f5c-2557-42ef-9719-545f23049106',
+	'DoD Data': 'collection_137a5ed3-2f20-4082-bf44-73df43a356a4',
+	'DoD Regulations': 'collection_a7973fd2-a336-4ed0-a495-4ffa947041c6',
+	'Federal Financial Regulations': 'collection_9195d847-03a1-443c-9240-294c64dd01e2',
+	'Explanatory Statements': 'collection_41dc3374-24d0-4692-819c-59e3d7b11b93',
+	'Public Laws': 'collection_c1d0b83e-2f59-4f10-9cf7-51392b490fee',
+	'Governance': 'collection_a01f0ed0-37a9-4323-8691-9a9de9d7053a' }
 
 # ---------------- GEMINI CONFIG ------------------
 
 GEMINI_LOGO = r'resources/images/gemini.png'
 
-GEMINI_MODES = [
-		'Text',
-		'Images',
-		'Audio',
-		'Embeddings',
-		'Document Q&A',
-		'Files',
-		'File Search Stores',
-		'Google Cloud Buckets',
-		'Prompt Engineering',
-		'Data Management',
-		'Export'
-]
+GEMINI_MODES = [ 'Text', 'Images', 'Audio', 'Embeddings', 'Document Q&A', 'Files',
+	'File Search Stores', 'Google Cloud Buckets', 'Prompt Engineering', 'Data Management',
+	'Export' ]
 
 GEMINI_GENERATION = [ 'gemini-2.5-flash-image', 'gemini-3-flash-preview',
-                      'gemini-3-pro-image-preview', 'gemini-3.1-flash-image-preview', ]
+	'gemini-3-pro-image-preview', 'gemini-3.1-flash-image-preview', ]
 
 GEMINI_ANALYSIS = [ 'gemini-2.5-flash-image', 'gemini-2.5-flash-lite',
-                    'gemini-3.1-flash-image-preview', ]
+	'gemini-3.1-flash-image-preview', ]
 
 GEMINI_EDITING = [ 'gemini-2.5-flash-image', 'gemini-2.5-flash-lite',
-                   'gemini-3.1-flash-image-preview' ]
+	'gemini-3.1-flash-image-preview' ]
 
 # ----------------- MAPS ---------------------------
 
-PROVIDER_CLASS_MAP = {
-		'GPT': {
-				'Chat': 'Chat',
-				'Text': 'Chat',
-				'Images': 'Images',
-				'Audio': [ 'TTS', 'Translation', 'Transcription' ],
-				'Embeddings': 'Embeddings',
-				'Document Q&A': 'Files',
-				'Files': 'Files',
-				'Vector Stores': 'VectorStores',
-		},
-		'Gemini': {
-				'Text': 'Chat',
-				'Images': 'Images',
-				'Audio': [ 'TTS', 'Translation', 'Transcription' ],
-				'Embeddings': 'Embeddings',
-				'Document Q&A': 'Files',
-				'Files': 'Files',
-				'File Search Stores': 'FileSearch',
-				'Google Cloud Buckets': 'CloudBuckets',
-		},
-		'Grok': {
-				'Text': 'Chat',
-				'Images': 'Images',
-				'Document Q&A': 'Files',
-				'Files': 'Files',
-				'Collections': 'Collections',
-		},
-}
+PROVIDER_CLASS_MAP = { 'GPT': { 'Chat': 'Chat', 'Text': 'Chat', 'Images': 'Images',
+	'Audio': [ 'TTS', 'Translation', 'Transcription' ], 'Embeddings': 'Embeddings',
+	'Document Q&A': 'Files', 'Files': 'Files', 'Vector Stores': 'VectorStores', },
+	'Gemini': { 'Text': 'Chat', 'Images': 'Images',
+		'Audio': [ 'TTS', 'Translation', 'Transcription' ], 'Embeddings': 'Embeddings',
+		'Document Q&A': 'Files', 'Files': 'Files', 'File Search Stores': 'FileSearch',
+		'Google Cloud Buckets': 'CloudBuckets', },
+	'Grok': { 'Text': 'Chat', 'Images': 'Images', 'Document Q&A': 'Files', 'Files': 'Files',
+		'Collections': 'Collections', }, }
 
-CLASS_MODE_MAP = {
-		'GPT': GPT_MODES,
-		'Gemini': GEMINI_MODES,
-		'Grok': GROK_MODES }
+CLASS_MODE_MAP = { 'GPT': GPT_MODES, 'Gemini': GEMINI_MODES, 'Grok': GROK_MODES }
 
-LOGO_MAP = {
-		'GPT': GPT_LOGO,
-		'Gemini': GEMINI_LOGO,
-		'Grok': GROK_LOGO }
+LOGO_MAP = { 'GPT': GPT_LOGO, 'Gemini': GEMINI_LOGO, 'Grok': GROK_LOGO }
 
-TEXT_TYPES = [
-		'txt',
-		'md',
-		'csv',
-		'json',
-		'xml',
-		'html',
-		'htm',
-		'py',
-		'cs',
-		'cpp',
-		'c',
-		'h',
-		'hpp',
-		'java',
-		'js',
-		'ts',
-		'sql',
-		'yaml',
-		'yml',
-		'log',
-]
+TEXT_TYPES = [ 'txt', 'md', 'csv', 'json', 'xml', 'html', 'htm', 'py', 'cs', 'cpp', 'c', 'h', 'hpp',
+	'java', 'js', 'ts', 'sql', 'yaml', 'yml', 'log', ]
 
-DOCUMENT_TYPES = [
-		'pdf',
-		'txt',
-		'md',
-		'docx',
-		'json',
-		'csv',
-		'xlsx',
-		'xls',
-]
+DOCUMENT_TYPES = [ 'pdf', 'txt', 'md', 'docx', 'json', 'csv', 'xlsx', 'xls', ]
 
-IMAGE_TYPES = [
-		'png',
-		'jpg',
-		'jpeg',
-		'webp',
-]
+IMAGE_TYPES = [ 'png', 'jpg', 'jpeg', 'webp', ]
 
-AUDIO_TYPES = [
-		'mp3',
-		'mp4',
-		'mpeg',
-		'mpga',
-		'm4a',
-		'wav',
-		'webm',
-		'ogg',
-]
+AUDIO_TYPES = [ 'mp3', 'mp4', 'mpeg', 'mpga', 'm4a', 'wav', 'webm', 'ogg', ]
 
 # -------- DEFINITIONS -------------------
 TEMPERATURE = r'''Optional. A number between 0 and 2. Higher values like 0.8 will make the output

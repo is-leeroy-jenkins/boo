@@ -572,7 +572,8 @@ class Chat( Mistral ):
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			self.configure_options( instruct, max_tokens, reasoning, format, tools, history, temperature, top_p, model=model )
+			self.configure_options( instruct, max_tokens, reasoning, format,
+				tools, history, temperature, top_p, model=model )
 			self.prompt = prompt
 			self.build_request( )
 			with self.get_client( ).chat.stream( **self.request ) as stream:
@@ -581,8 +582,6 @@ class Chat( Mistral ):
 					fragment = self.capture_response( )
 					if fragment:
 						yield fragment
-		except Error:
-			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'

@@ -538,7 +538,8 @@ class Chat( Mistral ):
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			self.configure_options( instruct, max_tokens, reasoning, format, tools, history, temperature, top_p, model=model )
+			self.configure_options( instruct, max_tokens, reasoning, format, tools,
+				history, temperature, top_p, model=model )
 			self.prompt = prompt
 			self.build_request( )
 			self.response = self.get_client( ).chat.complete( **self.request ).model_dump( mode='json' )

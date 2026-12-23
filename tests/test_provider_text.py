@@ -1,5 +1,7 @@
 """Offline contract tests for Boo's Claude and Mistral wrappers."""
+import ast
 import json
+from pathlib import Path
 from unittest.mock import patch
 import httpx2
 import pytest
@@ -98,32 +100,49 @@ def test_stream( provider ):
 			'choices': [ { 'index': 0, 'delta': { 'content': 'ok' }, 'finish_reason': 'stop' } ],
 			'usage': { 'prompt_tokens': 2, 'completion_tokens': 1, 'total_tokens': 3 } }
 		replies.append( 'data: ' + json.dumps( event ) + '\n\ndata: [DONE]\n\n' )
-	assert list( chat.generate_text_stream( 'hello', 'test' ) ) == [ 'ok' ]
+	assert list( chat.generate_text_stream( 'hello', 'test', reasoning='high' ) ) == [ 'ok' ]
+	assert len( calls ) == 1
+	assert calls[ 0 ][ 0 ].endswith( '/messages' if module is claude else '/chat/completions' )
 	assert chat.get_output_text( ) == 'ok'
 	assert chat.get_usage( )
 
-def test_discovery( provider ):
-	"""Read provider catalogs and verify model-specific reasoning checks."""
-	module, chat, calls, replies = provider
-	if module is claude:
-		model = { 'id': 'test', 'type': 'model', 'display_name': 'Test', 'created_at': '2026-01-01T00:00:00Z',
-			'lifecycle': 'active', 'capabilities': { 'thinking': { 'supported': True, 'types': { 'adaptive': { 'supported': True } } } } }
-	else:
-		model = { 'id': 'test', 'object': 'model', 'type': 'base', 'capabilities': { 'completion_chat': True, 'reasoning': True } }
-	replies.extend( [ { 'data': [ model ], 'has_more': False, 'object': 'list' }, model ] )
-	assert chat.model_options == [ 'test' ]
-	assert chat.retrieve( 'test' )[ 'id' ] == 'test'
-	assert chat.supports_reasoning_model( 'test' )
+def test_local_model_options( provider: tuple ) -> None:
+	"""Check model choices offline.
 
-def test_unavailable_model( provider ):
-	"""Do not send a generation request for an unsupported reasoning model."""
-	module, chat, calls, replies = provider
-	replies.append( { 'id': 'test', 'type': 'model' if module is claude else 'base', 'capabilities': { 'reasoning': False } } )
-	with pytest.raises( Error ) as failure:
-		chat.generate_text( 'test', 'test', reasoning='high' )
-	assert isinstance( failure.value.error, ValueError )
-	assert 'does not advertise' in str( failure.value.error )
-	assert len( calls ) == 1
+	Purpose:
+		Access every model selector without credentials or a provider client.
+
+	Args:
+		provider (tuple): Isolated provider fixture.
+
+	Returns:
+		None.
+	"""
+	module, _, calls, _ = provider
+	wrappers = [ module.Chat, module.Images ]
+	if module is mistral:
+		wrappers.extend( [ mistral.Embeddings, mistral.TTS, mistral.Transcription, mistral.OCR ] )
+	for wrapper in wrappers:
+		options = wrapper( ).model_options
+		assert options and all( isinstance( item, str ) and item for item in options )
+	assert not calls
+
+def test_invalid_reasoning_option( provider: tuple ) -> None:
+	"""Reject an invalid reasoning option locally.
+
+	Purpose:
+		Check that an invalid setting never triggers a model lookup or generation.
+
+	Args:
+		provider (tuple): Offline chat and HTTP request history.
+
+	Returns:
+		None.
+	"""
+	_, chat, calls, _ = provider
+	with pytest.raises( Error, match='Unsupported reasoning option' ):
+		chat.generate_text( 'question', 'custom-id', reasoning='invalid' )
+	assert not calls
 
 def test_missing_credentials( provider ):
 	"""Allow construction without credentials and fail at the provider boundary."""
@@ -153,14 +172,11 @@ def test_reasoning( provider ):
 	module, chat, calls, replies = provider
 	if module is claude:
 		replies.extend( [
-			{ 'id': 'test', 'type': 'model', 'capabilities': {
-				'thinking': { 'types': { 'adaptive': { 'supported': True } } },
-				'effort': { 'high': { 'supported': True } } } },
 			{ 'id': 'msg_1', 'type': 'message', 'role': 'assistant', 'model': 'test',
 				'content': [ { 'type': 'text', 'text': 'ok', 'citations': [ { 'type': 'web_search_result_location', 'url': 'https://example.com' } ] } ],
 				'usage': { 'input_tokens': 8, 'output_tokens': 1 } } ] )
 		assert chat.generate_text( 'hello', 'test', reasoning='high', cache=True, tools=[ { 'type': 'web_search' } ] ) == 'ok'
-		body = calls[ 1 ][ 1 ]
+		body = calls[ 0 ][ 1 ]
 		assert body[ 'thinking' ][ 'type' ] == 'adaptive'
 		assert body[ 'cache_control' ][ 'type' ] == 'ephemeral'
 		assert body[ 'output_config' ][ 'effort' ] == 'high'
@@ -168,17 +184,18 @@ def test_reasoning( provider ):
 		assert chat.get_citations( )[ 0 ][ 'url' ] == 'https://example.com'
 	else:
 		replies.extend( [
-			{ 'id': 'test', 'type': 'base', 'capabilities': { 'reasoning': True } },
 			{ 'id': '1', 'model': 'test', 'created': 1, 'object': 'chat.completion',
 				'choices': [ { 'index': 0, 'finish_reason': 'stop', 'message': { 'role': 'assistant', 'content': 'ok' } } ],
 				'usage': { 'prompt_tokens': 4, 'completion_tokens': 2, 'total_tokens': 6 } } ] )
 		assert chat.generate_text( 'hello', 'test', reasoning='high', temperature=0.0 ) == 'ok'
-		assert calls[ 1 ][ 1 ][ 'reasoning_effort' ] == 'high'
-		assert calls[ 1 ][ 1 ][ 'temperature' ] == 0.0
+		assert calls[ 0 ][ 1 ][ 'reasoning_effort' ] == 'high'
+		assert calls[ 0 ][ 1 ][ 'temperature' ] == 0.0
+	assert len( calls ) == 1
+	assert calls[ 0 ][ 0 ].endswith( '/messages' if module is claude else '/chat/completions' )
 
 @pytest.mark.parametrize( 'wrapper', [
-	claude.Claude, claude.Models, claude.Chat, claude.Images, claude.Files,
-	mistral.Mistral, mistral.Models, mistral.Chat, mistral.Images, mistral.Embeddings,
+	claude.Claude, claude.Chat, claude.Images, claude.Files,
+	mistral.Mistral, mistral.Chat, mistral.Images, mistral.Embeddings,
 	mistral.TTS, mistral.Transcription, mistral.Files, mistral.OCR, mistral.Libraries,
 ] )
 def test_provider_initialization( wrapper: type, monkeypatch: pytest.MonkeyPatch ) -> None:
@@ -231,43 +248,25 @@ def test_nested_error_logging( provider: tuple ) -> None:
 		assert isinstance( error.error, ValueError )
 	assert not calls
 
-def test_model_cache_and_rollback( provider: tuple ) -> None:
-	"""Verify capability lookup and failed model changes.
+def test_model_selection_without_discovery( provider: tuple ) -> None:
+	"""Prepare requests for identifiers outside the local suggestions.
 
 	Purpose:
-		Reuse metadata for a requested alias, restore prior state after a rejected change
-		and confirm that explicit retrieval still refreshes the cached record.
+		Ensure changing models with reasoning enabled requires no metadata call.
 
 	Args:
-		provider (tuple): SDK transport with queued model metadata.
+		provider (tuple): Offline provider and recorded requests.
 
 	Returns:
 		None.
 	"""
-	module, chat, calls, replies = provider
-	if module is claude:
-		supported = { 'thinking': { 'types': { 'adaptive': { 'supported': True } } },
-			'effort': { 'high': { 'supported': True } } }
-	else:
-		supported = { 'reasoning': True }
-	model = { 'id': 'canonical', 'type': 'model' if module is claude else 'base', 'capabilities': supported }
-	replies.extend( [ model, dict( model, id='other', capabilities={ } ), model ] )
-	chat.configure_options( model='alias', reasoning='high', max_tokens=256 )
-	chat.prepare_request( )
-	assert chat.supports_reasoning_model( 'alias' )
-	assert len( calls ) == 1
-	previous = chat.metadata
-	with pytest.raises( Error ) as failure:
-		chat.generate_text( 'new question', 'other', reasoning='high', max_tokens=128 )
-	assert isinstance( failure.value.error, ValueError )
-	assert chat.model == 'alias'
-	assert chat.metadata is previous
-	assert chat.max_tokens == 256
-	assert chat.supports_reasoning_model( 'alias' )
-	assert len( calls ) == 2
-	assert chat.retrieve( 'alias' )[ 'id' ] == 'canonical'
-	assert len( calls ) == 3
-	assert not replies
+	_, chat, calls, _ = provider
+	chat.prompt = 'question'
+	for model in ( 'custom-one', 'custom-two' ):
+		chat.configure_options( model=model, reasoning='high' )
+		chat.prepare_request( )
+		assert chat.request[ 'model' ] == model
+	assert not calls
 
 def test_invalid_generation_state( provider: tuple ) -> None:
 	"""Protect a previously configured turn from invalid options.
@@ -293,3 +292,40 @@ def test_invalid_generation_state( provider: tuple ) -> None:
 	assert chat.request is previous
 	assert (chat.model, chat.prompt, chat.max_tokens, chat.instruct) == ('known', 'original', 128, 'brief')
 	assert not calls
+
+@pytest.mark.parametrize( 'module', [ claude, mistral ] )
+def test_required_string_guards( module: object ) -> None:
+	"""Check the validation convention independently of SDK behavior.
+
+	Purpose:
+		Require one throw_if guard per mandatory string and flag additional direct
+		type or whitespace checks on that argument.
+
+	Args:
+		module (object): Provider module under review.
+
+	Returns:
+		None.
+	"""
+	tree = ast.parse( Path( module.__file__ ).read_text( encoding='utf-8' ) )
+	for wrapper in tree.body:
+		if not isinstance( wrapper, ast.ClassDef ):
+			continue
+		for method in wrapper.body:
+			if not isinstance( method, ast.FunctionDef ) or method.name == '__init__':
+				continue
+			args = method.args
+			required = args.args[ 1:len( args.args ) - len( args.defaults ) ]
+			calls = [ node for node in ast.walk( method ) if isinstance( node, ast.Call ) ]
+			for arg in required:
+				if ast.unparse( arg.annotation ) != 'str':
+					continue
+				label = f'{wrapper.name}.{method.name}({arg.arg})'
+				guards = [ call for call in calls if ast.unparse( call.func ) == 'throw_if'
+					and len( call.args ) == 2 and ast.unparse( call.args[ 1 ] ) == arg.arg ]
+				assert len( guards ) == 1, label
+				for call in calls:
+					function = ast.unparse( call.func )
+					if function in ( 'isinstance', 'type' ) and call.args:
+						assert ast.unparse( call.args[ 0 ] ) != arg.arg, label
+					assert function != f'{arg.arg}.strip', label

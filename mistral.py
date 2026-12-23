@@ -6,7 +6,7 @@
 	    Created:                 12-20-2026
 
 	    Last Modified By:        Terry D. Eppler
-	    Last Modified On:        12-20-2026
+	    Last Modified On:        12-22-2026
 	******************************************************************************************
 	<copyright file="mistral.py" company="Terry D. Eppler">
 
@@ -132,112 +132,7 @@ class Mistral( ):
 			Logger( ).write( exception )
 			raise exception from e
 
-class Models( Mistral ):
-	"""Discover available models and inspect their capabilities.
-
-	Purpose:
-		List account models and retain the latest model record for capability checks.
-
-	Attributes:
-		metadata (Dict[ str, Any ]): Most recently retrieved model metadata.
-		_metadata_model (Optional[ str ]): Requested identifier for the cached record.
-	"""
-
-	metadata: Dict[ str, Any ]
-	_metadata_model: Optional[ str ]
-
-	def __init__( self ) -> None:
-		"""Initialize provider state.
-
-		Purpose:
-			Start with an empty model record until a model is requested.
-
-		Returns:
-			None.
-		"""
-		super( ).__init__( )
-		self.metadata = { }
-		self._metadata_model = None
-
-	def list( self ) -> List[ Dict[ str, Any ] ]:
-		"""Return model metadata records.
-
-		Purpose:
-			Read all pages available to the configured account.
-
-		Returns:
-			List[ Dict[ str, Any ] ]: Model metadata records.
-
-		Raises:
-			Error: The provider cannot return the requested records.
-		"""
-		try:
-			return [ item.model_dump( mode='json' ) for item in
-				self.get_client( ).models.list( ).data or [ ] ]
-		except Error:
-			raise
-		except Exception as e:
-			exception = Error( e )
-			exception.module = 'mistral'
-			exception.cause = 'Models'
-			exception.method = 'list( self ) -> List[ Dict[ str, Any ] ]'
-			Logger( ).write( exception )
-			raise exception from e
-
-	def retrieve( self, model: str ) -> Dict[ str, Any ]:
-		"""Return model metadata.
-
-		Purpose:
-			Refresh the cached capabilities for the requested model, even when the same model is selected.
-
-		Args:
-			model (str): Nonblank provider model identifier.
-
-		Returns:
-			Dict[ str, Any ]: Model metadata.
-
-		Raises:
-			Error: The identifier is invalid or the provider cannot retrieve the record.
-		"""
-		try:
-			throw_if( 'model', model )
-			self.model = model
-			self.load_metadata( )
-			return self.metadata
-		except Error:
-			raise
-		except Exception as e:
-			exception = Error( e )
-			exception.module = 'mistral'
-			exception.cause = 'Models'
-			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
-			Logger( ).write( exception )
-			raise exception from e
-
-	def load_metadata( self ) -> None:
-		"""Load the selected model.
-
-		Purpose:
-			Store the SDK record for the current model identifier.
-
-		Returns:
-			None: Updates metadata on this instance.
-		"""
-		self.metadata = self.get_client( ).models.retrieve( model_id=self.model ).model_dump( mode='json' )
-		self._metadata_model = self.model
-
-	def get_capabilities( self ) -> Dict[ str, Any ]:
-		"""Return advertised model capabilities.
-
-		Purpose:
-			Read the last retrieved record without making an SDK call. Use retrieve to refresh it.
-
-		Returns:
-			Dict[ str, Any ]: Advertised model capabilities.
-		"""
-		return self.metadata.get( 'capabilities' ) or { }
-
-class Chat( Models ):
+class Chat( Mistral ):
 	"""Generate text and retain structured provider results.
 
 	Purpose:
@@ -302,15 +197,15 @@ class Chat( Models ):
 
 	@property
 	def model_options( self ) -> List[ str ]:
-		"""Return available chat model identifiers.
+		"""Return local model choices.
 
 		Purpose:
-			Filter the provider catalog for usable text models.
+			Provide suggestions without querying the account or restricting caller-supplied IDs.
 
 		Returns:
-			List[ str ]: Available chat model identifiers.
+			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ item[ 'id' ] for item in self.list( ) if (item.get( 'capabilities' ) or { }).get( 'completion_chat' ) ]
+		return [ 'mistral-small-latest', 'mistral-medium-latest', 'mistral-large-latest' ]
 
 	@property
 	def reasoning_options( self ) -> List[ str ]:
@@ -347,49 +242,6 @@ class Chat( Models ):
 			List[ str ]: Supported format options.
 		"""
 		return [ 'text', 'json_schema' ]
-
-	def supports_reasoning_model( self, model: str ) -> bool:
-		"""Return reasoning support.
-
-		Purpose:
-			Inspect provider metadata for reasoning.
-
-		Args:
-			model (str): Nonblank provider model identifier.
-
-		Returns:
-			bool: Reasoning support.
-
-		Raises:
-			Error: The model identifier is invalid or metadata lookup fails.
-		"""
-		try:
-			throw_if( 'model', model )
-			self.model = model
-			if self._metadata_model != self.model:
-				self.load_metadata( )
-			return self.reasoning_supported( )
-		except Error:
-			raise
-		except Exception as e:
-			exception = Error( e )
-			exception.module = 'mistral'
-			exception.cause = 'Chat'
-			exception.method = 'supports_reasoning_model( self, **args ) -> bool'
-			Logger( ).write( exception )
-			raise exception from e
-
-	def reasoning_supported( self ) -> bool:
-		"""Read reasoning support.
-
-		Purpose:
-			Check the selected model's advertised thinking capabilities.
-
-		Returns:
-			bool: True when the loaded record advertises reasoning.
-		"""
-		capabilities = self.get_capabilities( )
-		return capabilities.get( 'reasoning' ) is True
 
 	def build_input( self ) -> List[ Dict[ str, Any ] ]:
 		"""Return conversation messages.
@@ -538,7 +390,7 @@ class Chat( Models ):
 		"""Configure generation options for the selected model.
 
 		Purpose:
-			Check limits, message shapes and model capabilities before replacing the current settings.
+			Check local options and message shapes before storing settings for the selected model.
 
 		Args:
 			instruct (str): Optional system instructions, empty by default.
@@ -555,7 +407,7 @@ class Chat( Models ):
 			None: Stores the validated options for streaming or synchronous generation.
 
 		Raises:
-			Error: An option is invalid or the model cannot support the requested reasoning mode.
+			Error: The supplied options violate the local request constraints.
 		"""
 		try:
 			if not isinstance( instruct, str ):
@@ -572,20 +424,8 @@ class Chat( Models ):
 			for value in (temperature, top_p):
 				if value is not None and (type( value ) not in (int, float) or not 0 <= value <= 1):
 					raise ValueError( 'temperature and top_p must be numbers between 0 and 1.' )
-			previous_model = self.model
-			previous_record = self._metadata_model, self.metadata
 			if model is not None:
 				self.model = model
-			try:
-				if reasoning and reasoning != 'none':
-					if self._metadata_model != self.model:
-						self.load_metadata( )
-					if not self.reasoning_supported( ):
-						raise ValueError( 'The selected model does not advertise reasoning mode.' )
-			except Exception:
-				self.model = previous_model
-				self._metadata_model, self.metadata = previous_record
-				raise
 			self.instruct = instruct
 			self.max_tokens = max_tokens
 			self.reasoning = reasoning
@@ -784,7 +624,7 @@ class Chat( Models ):
 		"""
 		return self.tool_calls
 
-class Images( Models ):
+class Images( Mistral ):
 	"""Analyze images with Mistral.
 
 	Purpose:
@@ -834,15 +674,15 @@ class Images( Models ):
 
 	@property
 	def model_options( self ) -> List[ str ]:
-		"""List compatible model identifiers.
+		"""Return local model choices.
 
 		Purpose:
-			Expose the supported choices for this provider operation.
+			Provide suggestions without querying the account or restricting caller-supplied IDs.
 
 		Returns:
-			List[ str ]: Compatible model identifiers.
+			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ item[ 'id' ] for item in self.list( ) if (item.get( 'capabilities' ) or { }).get( 'vision' ) ]
+		return [ 'mistral-small-latest', 'mistral-medium-latest', 'mistral-large-latest' ]
 
 	@property
 	def mime_options( self ) -> List[ str ]:
@@ -1032,7 +872,7 @@ class Images( Models ):
 		"""
 		return self.output_text
 
-class Embeddings( Models ):
+class Embeddings( Mistral ):
 	"""Embed text and code.
 
 	Purpose:
@@ -1070,15 +910,15 @@ class Embeddings( Models ):
 
 	@property
 	def model_options( self ) -> List[ str ]:
-		"""List compatible model identifiers.
+		"""Return local model choices.
 
 		Purpose:
-			Expose the supported choices for this provider operation.
+			Provide suggestions without querying the account or restricting caller-supplied IDs.
 
 		Returns:
-			List[ str ]: Compatible model identifiers.
+			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ item[ 'id' ] for item in self.list( ) if (item.get( 'capabilities' ) or { }).get( 'embedding' ) ]
+		return [ 'mistral-embed', 'codestral-embed' ]
 
 	@property
 	def encoding_options( self ) -> List[ str ]:
@@ -1176,7 +1016,7 @@ class Embeddings( Models ):
 		"""
 		return self.response.get( 'usage' ) or { }
 
-class TTS( Models ):
+class TTS( Mistral ):
 	"""Generate speech from text.
 
 	Purpose:
@@ -1211,15 +1051,15 @@ class TTS( Models ):
 
 	@property
 	def model_options( self ) -> List[ str ]:
-		"""List compatible model identifiers.
+		"""Return local model choices.
 
 		Purpose:
-			Expose the supported choices for this provider operation.
+			Provide suggestions without querying the account or restricting caller-supplied IDs.
 
 		Returns:
-			List[ str ]: Compatible model identifiers.
+			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ item[ 'id' ] for item in self.list( ) if (item.get( 'capabilities' ) or { }).get( 'audio_speech' ) ]
+		return [ 'voxtral-mini-tts-latest' ]
 
 	@property
 	def format_options( self ) -> List[ str ]:
@@ -1299,8 +1139,6 @@ class TTS( Models ):
 			throw_if( 'text', text )
 			throw_if( 'model', model )
 			throw_if( 'voice', voice )
-			if not isinstance( voice, str ):
-				raise TypeError( 'voice must be a string.' )
 			if format not in self.format_options:
 				raise ValueError( 'Unsupported audio format.' )
 			self.text = text
@@ -1344,7 +1182,7 @@ class TTS( Models ):
 			Logger( ).write( exception )
 			raise exception from e
 
-class Transcription( Models ):
+class Transcription( Mistral ):
 	"""Transcribe local audio.
 
 	Purpose:
@@ -1379,15 +1217,15 @@ class Transcription( Models ):
 
 	@property
 	def model_options( self ) -> List[ str ]:
-		"""List compatible model identifiers.
+		"""Return local model choices.
 
 		Purpose:
-			Expose the supported choices for this provider operation.
+			Provide suggestions without querying the account or restricting caller-supplied IDs.
 
 		Returns:
-			List[ str ]: Compatible model identifiers.
+			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ item[ 'id' ] for item in self.list( ) if (item.get( 'capabilities' ) or { }).get( 'audio_transcription' ) ]
+		return [ 'voxtral-mini-transcribe-latest', 'voxtral-small-transcribe-latest' ]
 
 	@property
 	def mime_options( self ) -> List[ str ]:
@@ -1461,8 +1299,8 @@ class Transcription( Models ):
 		try:
 			throw_if( 'path', path )
 			throw_if( 'model', model )
-			if not isinstance( path, str ) or not isinstance( language, str ):
-				raise TypeError( 'path and language must be strings.' )
+			if not isinstance( language, str ):
+				raise TypeError( 'language must be a string.' )
 			self.path = path
 			self.model = model
 			self.language = language
@@ -1499,8 +1337,8 @@ class Transcription( Models ):
 		try:
 			throw_if( 'path', path )
 			throw_if( 'model', model )
-			if not isinstance( path, str ) or not isinstance( language, str ):
-				raise TypeError( 'path and language must be strings.' )
+			if not isinstance( language, str ):
+				raise TypeError( 'language must be a string.' )
 			self.path = path
 			self.model = model
 			self.language = language
@@ -1615,8 +1453,6 @@ class Files( Mistral ):
 		try:
 			throw_if( 'path', path )
 			throw_if( 'purpose', purpose )
-			if not isinstance( path, str ):
-				raise TypeError( 'path must be a string.' )
 			self.path = path
 			self.purpose = purpose
 			source = Path( self.path )
@@ -1683,8 +1519,6 @@ class Files( Mistral ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ):
-				raise TypeError( 'file_id must be a string.' )
 			self.file_id = file_id
 			return self.get_client( ).files.retrieve( file_id=self.file_id ).model_dump( mode='json' )
 		except Error:
@@ -1714,8 +1548,6 @@ class Files( Mistral ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ):
-				raise TypeError( 'file_id must be a string.' )
 			self.file_id = file_id
 			return self.get_client( ).files.delete( file_id=self.file_id ).model_dump( mode='json' )
 		except Error:
@@ -1745,8 +1577,6 @@ class Files( Mistral ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ):
-				raise TypeError( 'file_id must be a string.' )
 			self.file_id = file_id
 			file = self.get_client( ).files.download( file_id=self.file_id )
 			try:
@@ -1781,8 +1611,6 @@ class Files( Mistral ):
 		"""
 		try:
 			throw_if( 'file_id', file_id )
-			if not isinstance( file_id, str ):
-				raise TypeError( 'file_id must be a string.' )
 			if type( expiry ) is not int or expiry < 1:
 				raise ValueError( 'Invalid expiry.' )
 			self.file_id = file_id
@@ -1877,8 +1705,6 @@ class Files( Mistral ):
 		try:
 			throw_if( 'file_id', file_id )
 			throw_if( 'model', model )
-			if not isinstance( file_id, str ):
-				raise TypeError( 'file_id must be a string.' )
 			if type( max_tokens ) is not int or max_tokens < 1:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_id = file_id
@@ -1919,8 +1745,6 @@ class Files( Mistral ):
 			throw_if( 'file_id', file_id )
 			throw_if( 'query', query )
 			throw_if( 'model', model )
-			if not isinstance( file_id, str ):
-				raise TypeError( 'file_id must be a string.' )
 			if type( max_tokens ) is not int or max_tokens < 1:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_id = file_id
@@ -1981,7 +1805,7 @@ class Files( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-class OCR( Models ):
+class OCR( Mistral ):
 	"""Process uploaded documents.
 
 	Purpose:
@@ -2022,15 +1846,15 @@ class OCR( Models ):
 
 	@property
 	def model_options( self ) -> List[ str ]:
-		"""List compatible model identifiers.
+		"""Return local model choices.
 
 		Purpose:
-			Expose the supported choices for this provider operation.
+			Provide suggestions without querying the account or restricting caller-supplied IDs.
 
 		Returns:
-			List[ str ]: Compatible model identifiers.
+			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ item[ 'id' ] for item in self.list( ) if (item.get( 'capabilities' ) or { }).get( 'ocr' ) ]
+		return [ 'mistral-ocr-latest' ]
 
 	def process( self, file_id: str, model: str='mistral-ocr-latest', include_images: bool = False, table_format: str='markdown', schema: Optional[ Dict[ str, Any ] ] = None ) -> Dict[ str, Any ]:
 		"""Run optical character recognition.
@@ -2054,8 +1878,6 @@ class OCR( Models ):
 		try:
 			throw_if( 'file_id', file_id )
 			throw_if( 'model', model )
-			if not isinstance( file_id, str ):
-				raise TypeError( 'file_id must be a string.' )
 			if not isinstance( include_images, bool ):
 				raise TypeError( 'include_images must be boolean.' )
 			if schema is not None and (not isinstance( schema, dict ) or not schema):
@@ -2286,8 +2108,6 @@ class Libraries( Mistral ):
 		"""
 		try:
 			throw_if( 'library_id', library_id )
-			if not isinstance( library_id, str ):
-				raise TypeError( 'library_id must be a string.' )
 			self.library_id = library_id
 			return self.get_client( ).beta.libraries.get( library_id=self.library_id ).model_dump( mode='json' )
 		except Error:
@@ -2321,8 +2141,6 @@ class Libraries( Mistral ):
 			throw_if( 'library_id', library_id )
 			throw_if( 'name', name )
 			throw_if( 'description', description )
-			if not isinstance( library_id, str ):
-				raise TypeError( 'library_id must be a string.' )
 			self.library_id = library_id
 			self.name = name
 			self.description = description
@@ -2354,8 +2172,6 @@ class Libraries( Mistral ):
 		"""
 		try:
 			throw_if( 'library_id', library_id )
-			if not isinstance( library_id, str ):
-				raise TypeError( 'library_id must be a string.' )
 			self.library_id = library_id
 			result = self.get_client( ).beta.libraries.delete( library_id=self.library_id )
 			return result.model_dump( mode='json' ) if result is not None else { }
@@ -2388,8 +2204,6 @@ class Libraries( Mistral ):
 		"""
 		try:
 			throw_if( 'library_id', library_id )
-			if not isinstance( library_id, str ):
-				raise TypeError( 'library_id must be a string.' )
 			if type( page ) is not int or page < 0:
 				raise ValueError( 'Invalid page.' )
 			if type( page_size ) is not int or page_size < 1:
@@ -2427,8 +2241,6 @@ class Libraries( Mistral ):
 		try:
 			throw_if( 'library_id', library_id )
 			throw_if( 'document_id', document_id )
-			if not isinstance( library_id, str ) or not isinstance( document_id, str ):
-				raise TypeError( 'library_id and document_id must be strings.' )
 			self.library_id = library_id
 			self.document_id = document_id
 			return self.get_client( ).beta.libraries.documents.get( library_id=self.library_id, document_id=self.document_id ).model_dump( mode='json' )
@@ -2461,8 +2273,6 @@ class Libraries( Mistral ):
 		try:
 			throw_if( 'library_id', library_id )
 			throw_if( 'document_id', document_id )
-			if not isinstance( library_id, str ) or not isinstance( document_id, str ):
-				raise TypeError( 'library_id and document_id must be strings.' )
 			self.library_id = library_id
 			self.document_id = document_id
 			self.get_client( ).beta.libraries.documents.delete( library_id=self.library_id, document_id=self.document_id )
@@ -2496,8 +2306,6 @@ class Libraries( Mistral ):
 		try:
 			throw_if( 'library_id', library_id )
 			throw_if( 'path', path )
-			if not isinstance( library_id, str ) or not isinstance( path, str ):
-				raise TypeError( 'library_id and path must be strings.' )
 			self.library_id = library_id
 			self.path = path
 			source = Path( self.path )
@@ -2570,8 +2378,6 @@ class Libraries( Mistral ):
 			throw_if( 'library_id', library_id )
 			throw_if( 'query', query )
 			throw_if( 'model', model )
-			if not isinstance( library_id, str ):
-				raise TypeError( 'library_id must be a string.' )
 			self.library_id = library_id
 			self.query = query
 			self.model = model

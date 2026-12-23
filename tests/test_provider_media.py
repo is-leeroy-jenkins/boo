@@ -348,252 +348,6 @@ def test_claude_mcp( transport: tuple ) -> None:
 	assert 'mcp_servers' not in json.loads( calls[ 1 ].content )
 	assert 'mcp-client' not in calls[ 1 ].headers.get( 'anthropic-beta', '' )
 
-def test_claude_batches( transport: tuple ) -> None:
-	"""Exercise batch lifecycle and streamed JSONL results.
-
-	Purpose:
-		Inspect serialized requests and wrapper state using offline provider clients.
-
-	Args:
-		transport (tuple): Anthropic and Mistral clients, recorded requests and queued responses.
-
-	Returns:
-		None.
-	"""
-	client, _, calls, replies = transport
-	batches = claude.Batches( )
-	batches.client = client
-	batch = { 'id': 'msgbatch_1', 'type': 'message_batch', 'processing_status': 'ended',
-		'created_at': '2026-01-01T00:00:00Z', 'expires_at': '2026-01-10T00:00:00Z',
-		'request_counts': { 'processing': 0, 'succeeded': 1, 'errored': 0, 'canceled': 0, 'expired': 0 },
-		'results_url': 'https://api.anthropic.com/v1/messages/batches/msgbatch_1/results' }
-	result = { 'custom_id': 'first', 'result': { 'type': 'succeeded', 'message': CLAUDE_MESSAGE } }
-	replies.extend( [ batch, batch, { 'data': [ batch ], 'has_more': False }, batch, batch,
-		httpx2.Response( 200, text=json.dumps( result ) + '\n', headers={ 'content-type': 'application/jsonl' } ),
-		{ 'id': 'msgbatch_1', 'message_batch_id': 'msgbatch_1', 'type': 'message_batch_deleted' } ] )
-	requests = [ { 'custom_id': 'first', 'params': { 'model': 'test', 'max_tokens': 10,
-		'messages': [ { 'role': 'user', 'content': 'hello' } ] } } ]
-	assert batches.create( requests )[ 'id' ] == 'msgbatch_1'
-	assert json.loads( calls[ 0 ].content )[ 'requests' ] == requests
-	assert batches.retrieve( 'msgbatch_1' )[ 'processing_status' ] == 'ended'
-	assert batches.list( after_id='msgbatch_0' )[ 'data' ][ 0 ][ 'id' ] == 'msgbatch_1'
-	assert calls[ -1 ].url.params[ 'after_id' ] == 'msgbatch_0'
-	batches.cancel( 'msgbatch_1' )
-	assert calls[ -1 ].url.path.endswith( '/cancel' )
-	assert list( batches.results( 'msgbatch_1' ) )[ 0 ][ 'custom_id' ] == 'first'
-	assert batches.delete( 'msgbatch_1' )[ 'id' ] == 'msgbatch_1'
-	assert calls[ -1 ].method == 'DELETE'
-
-def test_mistral_batches( transport: tuple ) -> None:
-	"""Exercise inline and uploaded jobs and result retrieval.
-
-	Purpose:
-		Inspect serialized requests and wrapper state using offline provider clients.
-
-	Args:
-		transport (tuple): Anthropic and Mistral clients, recorded requests and queued responses.
-
-	Returns:
-		None.
-	"""
-	_, client, calls, replies = transport
-	jobs = mistral.Batches( )
-	jobs.client = client
-	job = { 'id': 'job', 'object': 'batch', 'input_files': [ ], 'endpoint': '/v1/chat/completions',
-		'errors': [ ], 'status': 'QUEUED', 'created_at': 1, 'total_requests': 1, 'completed_requests': 0,
-		'succeeded_requests': 0, 'failed_requests': 0 }
-	replies.extend( [ job, job, job, { 'total': 1, 'data': [ job ], 'object': 'list' }, job,
-		{ 'id': 'job', 'object': 'batch', 'deleted': True } ] )
-	requests = [ { 'custom_id': 'a', 'body': { 'messages': [ { 'role': 'user', 'content': 'test' } ] } } ]
-	assert jobs.create( requests, 'test' )[ 'id' ] == 'job'
-	assert json.loads( calls[ 0 ].content )[ 'requests' ] == requests
-	jobs.create_from_files( [ 'f1' ], 'test' )
-	assert json.loads( calls[ 1 ].content )[ 'input_files' ] == [ 'f1' ]
-	assert jobs.retrieve( 'job', inline=True )[ 'status' ] == 'QUEUED'
-	assert calls[ -1 ].url.params[ 'inline' ] == 'true'
-	assert jobs.list( )[ 'total' ] == 1
-	jobs.cancel( 'job' )
-	assert calls[ -1 ].url.path.endswith( '/cancel' )
-	assert jobs.delete( 'job' )[ 'deleted' ]
-
-def test_claude_skills( transport: tuple ) -> None:
-	"""Verify multipart packages and skill version routes.
-
-	Purpose:
-		Inspect serialized requests and wrapper state using offline provider clients.
-
-	Args:
-		transport (tuple): Anthropic and Mistral clients, recorded requests and queued responses.
-
-	Returns:
-		None.
-	"""
-	client, _, calls, replies = transport
-	skills = claude.Skills( )
-	skills.client = client
-	files = [ ( 'demo/SKILL.md', b'---\nname: demo\ndescription: test\n---\nExample' ) ]
-	skill = { 'id': 'skill_1', 'type': 'skill', 'display_name': 'demo', 'source': { 'type': 'custom' },
-		'created_at': '2026-01-01T00:00:00Z', 'updated_at': '2026-01-01T00:00:00Z', 'latest_version_id': 'v1' }
-	version = { 'id': 'v1', 'type': 'skill_version', 'skill_id': 'skill_1',
-		'created_at': skill[ 'created_at' ], 'name': 'demo', 'description': 'test' }
-	replies.extend( [ skill, skill, { 'data': [ skill ] }, version, version, { 'data': [ version ] },
-		{ 'id': 'v1', 'skill_version_id': 'v1', 'type': 'skill_version_deleted' }, { 'id': 'skill_1', 'skill_id': 'skill_1', 'type': 'skill_deleted' } ] )
-	assert skills.create( files )[ 'id' ] == 'skill_1'
-	assert b'demo/SKILL.md' in calls[ 0 ].content
-	assert skills.retrieve( 'skill_1' )[ 'display_name' ] == 'demo'
-	assert skills.list( page='page_a' )[ 'data' ][ 0 ][ 'id' ] == 'skill_1'
-	assert calls[ -1 ].url.params[ 'page' ] == 'page_a'
-	assert skills.create_version( 'skill_1', files )[ 'id' ] == 'v1'
-	assert skills.retrieve_version( 'skill_1', 'v1' )[ 'name' ] == 'demo'
-	assert skills.list_versions( 'skill_1' )[ 'data' ][ 0 ][ 'id' ] == 'v1'
-	skills.delete_version( 'skill_1', 'v1' )
-	skills.delete( 'skill_1' )
-	assert [ request.method for request in calls[ -2: ] ] == [ 'DELETE', 'DELETE' ]
-
-def test_mistral_skills( transport: tuple ) -> None:
-	"""Check skill definition and version requests through the Mistral SDK.
-
-	Purpose:
-		Inspect serialized requests and wrapper state using offline provider clients.
-
-	Args:
-		transport (tuple): Anthropic and Mistral clients, recorded requests and queued responses.
-
-	Returns:
-		None.
-	"""
-	_, client, calls, replies = transport
-	skills = mistral.Skills( )
-	skills.client = client
-	definition = { 'description': 'test', 'body': 'demo' }
-	skill = { 'id': 'skill', 'name': 'demo', 'version': 1, 'definition': definition }
-	replies.extend( [ skill, skill, { 'data': [ skill ], 'nextPageToken': 'next' }, { 'version': 2 },
-		{ 'data': [ { 'version': 1 } ] }, skill, { } ] )
-	assert skills.create( 'demo', definition )[ 'id' ] == 'skill'
-	assert json.loads( calls[ 0 ].content )[ 'definition' ] == definition
-	assert skills.retrieve( 'skill' )[ 'name' ] == 'demo'
-	assert skills.list( page_token='cursor' )[ 'data' ][ 0 ][ 'name' ] == 'demo'
-	assert 'cursor' in calls[ -1 ].url.params.values( )
-	assert skills.create_version( 'skill', definition )[ 'version' ] == 2
-	assert skills.list_versions( 'skill' )[ 'data' ][ 0 ][ 'version' ] == 1
-	assert skills.retrieve_version( 'skill', 1 )[ 'version' ] == 1
-	skills.delete( 'skill' )
-	assert calls[ -1 ].method == 'DELETE'
-
-def test_classifiers( transport: tuple ) -> None:
-	"""Distinguish moderation and classification payloads for chat and text.
-
-	Purpose:
-		Inspect serialized requests and wrapper state using offline provider clients.
-
-	Args:
-		transport (tuple): Anthropic and Mistral clients, recorded requests and queued responses.
-
-	Returns:
-		None.
-	"""
-	_, client, calls, replies = transport
-	classifiers = mistral.Classifiers( )
-	classifiers.client = client
-	messages = [ { 'role': 'user', 'content': 'test' } ]
-	replies.extend( [ { 'id': 'id', 'model': 'test', 'results': [ ] } ] * 4 )
-	classifiers.moderate( 'text', 'test' )
-	classifiers.moderate_chat( messages, 'test' )
-	classifiers.classify( 'text', 'test' )
-	classifiers.classify_chat( messages, 'test' )
-	assert [ request.url.path for request in calls ] == [ '/v1/moderations', '/v1/chat/moderations',
-		'/v1/classifications', '/v1/chat/classifications' ]
-	assert [ json.loads( request.content )[ 'input' ] for request in calls ] == [
-		'text', messages, 'text', { 'messages': messages } ]
-
-def test_fim( transport: tuple ) -> None:
-	"""Check synchronous and streamed fill-in-the-middle completions.
-
-	Purpose:
-		Inspect serialized requests and wrapper state using offline provider clients.
-
-	Args:
-		transport (tuple): Anthropic and Mistral clients, recorded requests and queued responses.
-
-	Returns:
-		None.
-	"""
-	_, client, calls, replies = transport
-	fim = mistral.FIM( )
-	fim.client = client
-	event = { 'id': '1', 'model': 'test', 'created': 1, 'object': 'chat.completion.chunk',
-		'choices': [ { 'index': 0, 'delta': { 'content': '42' }, 'finish_reason': 'stop' } ] }
-	replies.extend( [ MISTRAL_MESSAGE, httpx2.Response( 200, text='data: ' + json.dumps( event ) + '\n\ndata: [DONE]\n\n',
-		headers={ 'content-type': 'text/event-stream' } ) ] )
-	assert fim.complete( 'print(', 'test', ')' )[ 'choices' ][ 0 ][ 'message' ][ 'content' ] == 'answer'
-	assert list( fim.stream( 'print(', 'test', ')' ) )[ 0 ][ 'choices' ][ 0 ][ 'delta' ][ 'content' ] == '42'
-	for request in calls:
-		assert json.loads( request.content )[ 'suffix' ] == ')'
-		assert request.url.path == '/v1/fim/completions'
-
-def test_agents( transport: tuple ) -> None:
-	"""Exercise agent setup, retrieval, versions, updates and deletion.
-
-	Purpose:
-		Inspect serialized requests and wrapper state using offline provider clients.
-
-	Args:
-		transport (tuple): Anthropic and Mistral clients, recorded requests and queued responses.
-
-	Returns:
-		None.
-	"""
-	_, client, calls, replies = transport
-	agents = mistral.Agents( )
-	agents.client = client
-	agent = { 'id': 'a', 'name': 'demo', 'model': 'test', 'object': 'agent', 'version': 1,
-		'versions': [ 1 ], 'source': 'api', 'deployment_chat': False,
-		'created_at': '2026-01-01T00:00:00Z', 'updated_at': '2026-01-01T00:00:00Z' }
-	replies.extend( [ agent, agent, agent, { 'object': 'list', 'data': [ agent ], 'next_page_token': 'more' }, [ agent ], httpx2.Response( 204 ) ] )
-	assert agents.create( 'demo', 'test', tools=[ { 'type': 'web_search' } ] )[ 'id' ] == 'a'
-	assert json.loads( calls[ 0 ].content )[ 'tools' ][ 0 ][ 'type' ] == 'web_search'
-	assert agents.retrieve( 'a' )[ 'name' ] == 'demo'
-	agents.update( 'a', 'Be brief.' )
-	assert json.loads( calls[ -1 ].content )[ 'instructions' ] == 'Be brief.'
-	assert agents.list( page_token='cursor' )[ 'next_page_token' ] == 'more'
-	assert calls[ -1 ].url.params[ 'page_token' ] == 'cursor'
-	assert agents.list_versions( 'a' )[ 0 ][ 'version' ] == 1
-	agents.delete( 'a' )
-	assert calls[ -1 ].method == 'DELETE'
-
-def test_stored_conversations( transport: tuple ) -> None:
-	"""Verify independent model and agent requests and conversation continuation.
-
-	Purpose:
-		Inspect serialized requests and wrapper state using offline provider clients.
-
-	Args:
-		transport (tuple): Anthropic and Mistral clients, recorded requests and queued responses.
-
-	Returns:
-		None.
-	"""
-	_, client, calls, replies = transport
-	turns = mistral.Conversations( )
-	turns.client = client
-	turn = { 'conversation_id': 'c', 'object': 'conversation.response', 'outputs': [ ], 'usage': { } }
-	record = { 'id': 'c', 'object': 'conversation', 'model': 'test', 'created_at': '2026-01-01T00:00:00Z',
-		'updated_at': '2026-01-01T00:00:00Z' }
-	replies.extend( [ turn, turn, turn, { 'conversation_id': 'c', 'entries': [ ], 'object': 'conversation.history' },
-		{ 'conversation_id': 'c', 'messages': [ ], 'object': 'conversation.messages' }, record, [ record ], httpx2.Response( 204 ) ] )
-	assert turns.start( 'test', 'test', tools=[ { 'type': 'code_interpreter' } ] )[ 'conversation_id' ] == 'c'
-	assert json.loads( calls[ -1 ].content )[ 'store' ] is False
-	turns.start_agent( 'test', 'a', store=True )
-	body = json.loads( calls[ -1 ].content )
-	assert body[ 'agent_id' ] == 'a' and 'model' not in body
-	turns.append( 'c', 'continue' )
-	assert json.loads( calls[ -1 ].content )[ 'inputs' ] == 'continue'
-	assert turns.history( 'c' )[ 'entries' ] == [ ]
-	assert turns.messages( 'c' )[ 'messages' ] == [ ]
-	assert turns.retrieve( 'c' )[ 'model' ] == 'test'
-	assert turns.list( )[ 0 ][ 'id' ] == 'c'
-	turns.delete( 'c' )
-	assert calls[ -1 ].method == 'DELETE'
 
 def test_claude_tool_result( transport: tuple ) -> None:
 	"""Continue a tool call without appending an extra text turn.
@@ -659,3 +413,54 @@ def test_rejected_settings( transport: tuple ) -> None:
 		with pytest.raises( Error, match='image_path' ):
 			images.analyze( 'test', [ ' ' ], 'test' )
 	assert not calls
+
+@pytest.mark.parametrize( 'module', [ claude, mistral ] )
+def test_document_qna_and_model_options( transport: tuple, module: object ) -> None:
+	"""Check the application's document and vision model interfaces."""
+	anthropic, mistral_client, calls, replies = transport
+	wrapper = module.DocumentQnA( )
+	wrapper.client = anthropic if module is claude else mistral_client
+	replies.append( CLAUDE_MESSAGE if module is claude else MISTRAL_MESSAGE )
+	assert wrapper.generate_text( 'Document context: body. Question: what is the topic?', 'test' ) == 'answer'
+	assert module.Files( ).model_options == wrapper.model_options
+	assert module.Images( ).analysis_model_options == module.Images( ).model_options
+	assert len( calls ) == 1
+
+
+def test_mistral_app_controls( transport: tuple, tmp_path: Path ) -> None:
+	"""Check native text penalties, embedding format, speech export and OCR extraction."""
+	_, client, calls, replies = transport
+	chat = mistral.Chat( )
+	chat.client = client
+	replies.append( MISTRAL_MESSAGE )
+	assert chat.generate_text( 'question', 'test', frequency=0.4, presence=-0.2 ) == 'answer'
+	request = json.loads( calls[ -1 ].content )
+	assert request[ 'frequency_penalty' ] == 0.4
+	assert request[ 'presence_penalty' ] == -0.2
+	embeddings = mistral.Embeddings( )
+	embeddings.client = client
+	replies.append( { 'id': '1', 'object': 'list', 'model': 'test', 'usage': { 'prompt_tokens': 2 },
+		'data': [ { 'index': 1, 'object': 'embedding', 'embedding': [ 0.5 ] },
+			{ 'index': 0, 'object': 'embedding', 'embedding': [ 0.25 ] } ] } )
+	assert embeddings.create( [ 'first', 'second' ], format='float' ) == [ [ 0.25 ], [ 0.5 ] ]
+	assert json.loads( calls[ -1 ].content )[ 'output_dtype' ] == 'float'
+	speech = mistral.TTS( )
+	speech.client = client
+	replies.append( { 'audio_data': 'YWJj' } )
+	path = tmp_path / 'speech.mp3'
+	assert speech.create_speech( 'hello', 'test', 'voice', file_path=str( path ) ) == b'abc'
+	assert path.read_bytes( ) == b'abc'
+	files = mistral.Files( )
+	files.client = client
+	replies.append( { 'model': 'test', 'pages': [ { 'index': 0, 'markdown': 'body',
+		'images': [ ], 'dimensions': None } ], 'usage_info': { 'pages_processed': 1 } } )
+	assert files.extract( 'file_1' ) == 'body'
+	assert json.loads( calls[ -1 ].content )[ 'document' ][ 'file_id' ] == 'file_1'
+
+
+def test_application_scope( ) -> None:
+	"""Check that unrelated resource wrappers and unsupported native APIs are absent."""
+	for module in ( claude, mistral ):
+		assert not { 'Batches', 'Skills', 'Agents', 'Conversations', 'Classifiers', 'FIM' }.intersection( vars( module ) )
+	assert not { 'Embeddings', 'TTS', 'Transcription', 'VectorStores' }.intersection( vars( claude ) )
+	assert not { 'VectorStores', 'Translation' }.intersection( vars( mistral ) )

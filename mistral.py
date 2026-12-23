@@ -386,7 +386,12 @@ class Chat( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def configure_options( self, instruct: str='', max_tokens: int = 4096, reasoning: str='', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None, model: Optional[ str ] = None ) -> None:
+	def configure_options( self, instruct: str='', max_tokens: int = 4096, reasoning: str='',
+		format: Optional[ Dict[ str, Any ] ] = None,
+		tools: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		history: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		temperature: Optional[ float ] = None, top_p: Optional[ float ] = None,
+		model: Optional[ str ] = None ) -> None:
 		"""Configure generation options for the selected model.
 
 		Purpose:
@@ -501,7 +506,12 @@ class Chat( Mistral ):
 				target[ 'function' ][ 'arguments' ] += function[ 'arguments' ]
 		return content
 
-	def generate_text( self, prompt: str, model: str, instruct: str='', max_tokens: int = 4096, reasoning: str='', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, temperature: Optional[ float ] = None, top_p: Optional[ float ] = None ) -> str:
+	def generate_text( self, prompt: str, model: str, instruct: str='', max_tokens: int = 4096,
+		reasoning: str='', format: Optional[ Dict[ str, Any ] ] = None,
+		tools: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		history: Optional[ List[ Dict[ str, Any ] ] ] = None,
+		temperature: Optional[ float ] = None,
+		top_p: Optional[ float ] = None ) -> str:
 		"""Return generated text.
 
 		Purpose:

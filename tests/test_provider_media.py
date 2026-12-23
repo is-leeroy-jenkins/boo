@@ -104,7 +104,9 @@ def test_files( transport: tuple, module: object, tmp_path: Path ) -> None:
 		assert files.get_signed_url( 'file_1' ).endswith( 'download' )
 	replies.extend( [ httpx2.Response( 200, content=b'pdf', headers={ 'content-type': 'application/octet-stream' } ),
 		{ 'id': 'file_1', 'type': 'file_deleted', 'object': 'file', 'deleted': True } ] )
-	assert files.download( 'file_1' ) == b'pdf'
+	with patch.object( files, 'get_client', wraps=files.get_client ) as get_client:
+		assert files.download( 'file_1' ) == b'pdf'
+		get_client.assert_called_once_with( )
 	assert files.delete( 'file_1' )[ 'id' ] == 'file_1'
 
 def test_embeddings( transport: tuple ) -> None:
@@ -218,7 +220,9 @@ def test_voice_pagination( transport: tuple ) -> None:
 	for index in range( 2 ):
 		voice = { 'name': 'test', 'id': str( index ), 'created_at': '2026-01-01T00:00:00Z', 'user_id': None, 'type': 'custom' }
 		replies.append( { 'data': [ voice ], 'next_page_token': 'next' if index == 0 else None } )
-	assert wrapper.voice_options == [ '0', '1' ]
+	with patch.object( wrapper, 'get_client', wraps=wrapper.get_client ) as get_client:
+		assert wrapper.voice_options == [ '0', '1' ]
+		get_client.assert_called_once_with( )
 	assert calls[ -1 ].url.params[ 'page_token' ] == 'next'
 
 def test_file_cursor( transport: tuple ) -> None:

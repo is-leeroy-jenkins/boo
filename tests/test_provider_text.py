@@ -280,10 +280,20 @@ def test_invalid_generation_state( provider: tuple ) -> None:
 	Returns:
 		None.
 	"""
-	_, chat, calls, _ = provider
+	module, chat, calls, _ = provider
 	chat.configure_options( model='known', max_tokens=128, instruct='brief' )
 	chat.prompt = 'original'
-	chat.prepare_request( )
+	with patch.object( chat, 'configure_options', wraps=chat.configure_options ) as configure:
+		chat.prepare_request( )
+		configure.assert_not_called( )
+	assert chat.request[ 'max_tokens' ] == 128
+	messages = [ { 'role': 'user', 'content': 'original' } ]
+	if module is claude:
+		assert chat.request[ 'system' ] == 'brief'
+	else:
+		messages.insert( 0, { 'role': 'system', 'content': 'brief' } )
+		assert 'system' not in chat.request
+	assert chat.request[ 'messages' ] == messages
 	previous = chat.request
 	with pytest.raises( Error ):
 		chat.generate_text( 'new', 'other', history=[ None ] )
@@ -294,12 +304,12 @@ def test_invalid_generation_state( provider: tuple ) -> None:
 	assert not calls
 
 @pytest.mark.parametrize( 'module', [ claude, mistral ] )
-def test_required_string_guards( module: object ) -> None:
+def test_required_argument_guards( module: object ) -> None:
 	"""Check the validation convention independently of SDK behavior.
 
 	Purpose:
-		Require one throw_if guard per mandatory string and flag additional direct
-		type or whitespace checks on that argument.
+		Require one throw_if guard per mandatory argument and flag additional direct
+		type or whitespace checks on mandatory strings.
 
 	Args:
 		module (object): Provider module under review.
@@ -318,12 +328,12 @@ def test_required_string_guards( module: object ) -> None:
 			required = args.args[ 1:len( args.args ) - len( args.defaults ) ]
 			calls = [ node for node in ast.walk( method ) if isinstance( node, ast.Call ) ]
 			for arg in required:
-				if ast.unparse( arg.annotation ) != 'str':
-					continue
 				label = f'{wrapper.name}.{method.name}({arg.arg})'
 				guards = [ call for call in calls if ast.unparse( call.func ) == 'throw_if'
 					and len( call.args ) == 2 and ast.unparse( call.args[ 1 ] ) == arg.arg ]
 				assert len( guards ) == 1, label
+				if ast.unparse( arg.annotation ) != 'str':
+					continue
 				for call in calls:
 					function = ast.unparse( call.func )
 					if function in ( 'isinstance', 'type' ) and call.args:

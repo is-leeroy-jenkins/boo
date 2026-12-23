@@ -416,16 +416,15 @@ class Chat( Claude ):
 		"""Prepare the current generation request.
 
 		Purpose:
-			Build a request from settings supplied directly on this instance.
+			Build the request from the settings stored by configure_options( ).
 
 		Returns:
 			None: Updates the request on this instance.
 
 		Raises:
-			Error: The current configuration is invalid or request construction fails.
+			Error: Request construction fails.
 		"""
 		try:
-			self.configure_options( self.instruct, self.max_tokens, self.reasoning, self.format, self.tools, self.history, self.cache )
 			self.build_request( )
 		except Error:
 			raise
@@ -883,7 +882,7 @@ class Files( Claude ):
 		try:
 			throw_if( 'file_id', file_id )
 			self.file_id = file_id
-			return self.get_client( ).files.retrieve_metadata( 
+			return self.get_client( ).files.retrieve_metadata(
 				file_id=self.file_id ).model_dump( mode='json' )
 		except Error:
 			raise
@@ -913,7 +912,7 @@ class Files( Claude ):
 		try:
 			throw_if( 'file_id', file_id )
 			self.file_id = file_id
-			return self.get_client( ).files.delete( 
+			return self.get_client( ).files.delete(
 				file_id=self.file_id ).model_dump( mode='json' )
 		except Error:
 			raise
@@ -943,9 +942,10 @@ class Files( Claude ):
 		try:
 			throw_if( 'file_id', file_id )
 			self.file_id = file_id
-			if not self.get_client( ).files.retrieve_metadata( file_id=self.file_id ).downloadable:
+			files = self.get_client( ).files
+			if not files.retrieve_metadata( file_id=self.file_id ).downloadable:
 				raise ValueError( 'Only downloadable Claude artifacts can be retrieved.' )
-			file = self.get_client( ).files.download( file_id=self.file_id )
+			file = files.download( file_id=self.file_id )
 			try:
 				return file.read( )
 			finally:

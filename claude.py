@@ -53,20 +53,20 @@ from boogr import Error, Logger
 import config as cfg
 
 def throw_if( name: str, value: object ) -> None:
-	"""Throw if.
+	"""Check a required argument.
 
 	Purpose:
-	    Validates that a required argument contains a usable value so failures occur before provider, filesystem, or parsing work begins.
+		Reject missing values, blank strings and empty collections without changing the input.
 
 	Args:
-	    name (str): Argument name included in validation error messages.
-	    value (object): Candidate value to validate or normalize.
+		name (str): Argument name used in the error message.
+		value (object): Value supplied by the caller.
 
 	Returns:
-	    None: This method updates instance state or validates input and does not return a value.
+		None: The argument passed the presence check.
 
 	Raises:
-	    ValueError: Raised when the method cannot satisfy its documented value requirement.
+		ValueError: The value is None, blank or an empty list, tuple, dictionary or set.
 	"""
 	if value is None:
 		raise ValueError( f'Argument "{name}" cannot be empty!' )
@@ -81,7 +81,7 @@ class Claude( ):
 	"""Initialize the Anthropic SDK from Boo configuration.
 
 	Purpose:
-		Initialize the Anthropic SDK from Boo configuration.
+		Provide a configured Anthropic client to the provider wrappers without requiring a key at import time.
 
 	Attributes:
 		api_key (Optional[ str ]): Provider credential from config.py.
@@ -97,7 +97,7 @@ class Claude( ):
 		"""Initialize provider state.
 
 		Purpose:
-			Prepare the client and instance fields without issuing a request.
+			Read the API key from config.py and initialize the SDK client only when configured.
 
 		Returns:
 			None.
@@ -113,10 +113,10 @@ class Claude( ):
 			Report missing configuration only when a provider operation requires it.
 
 		Returns:
-			Anthropic: The configured sdk client.
+			Anthropic: The configured SDK client.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The provider API key is missing.
 		"""
 		try:
 			if self.client is None:
@@ -136,25 +136,28 @@ class Models( Claude ):
 	"""Discover available models and inspect their capabilities.
 
 	Purpose:
-		Discover available models and inspect their capabilities.
+		List account models and retain the latest model record for capability checks.
 
 	Attributes:
 		metadata (Dict[ str, Any ]): Most recently retrieved model metadata.
+		_metadata_model (Optional[ str ]): Requested identifier for the cached record.
 	"""
 
 	metadata: Dict[ str, Any ]
+	_metadata_model: Optional[ str ]
 
 	def __init__( self ) -> None:
 		"""Initialize provider state.
 
 		Purpose:
-			Prepare the client and instance fields without issuing a request.
+			Start with an empty model record until a model is requested.
 
 		Returns:
 			None.
 		"""
 		super( ).__init__( )
 		self.metadata = { }
+		self._metadata_model = None
 
 	def list( self ) -> List[ Dict[ str, Any ] ]:
 		"""Return model metadata records.
@@ -166,7 +169,7 @@ class Models( Claude ):
 			List[ Dict[ str, Any ] ]: Model metadata records.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The provider cannot return the requested records.
 		"""
 		try:
 			return [ item.model_dump( mode='json' ) for item in self.get_client( ).models.list( ) ]
@@ -184,7 +187,7 @@ class Models( Claude ):
 		"""Return model metadata.
 
 		Purpose:
-			Look up one model by identifier.
+			Refresh the cached capabilities for the requested model, even when the same model is selected.
 
 		Args:
 			model (str): Nonblank provider model identifier.
@@ -193,12 +196,10 @@ class Models( Claude ):
 			Dict[ str, Any ]: Model metadata.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The identifier is invalid or the provider cannot retrieve the record.
 		"""
 		try:
 			throw_if( 'model', model )
-			if not isinstance( model, str ):
-				raise TypeError( 'model must be a string.' )
 			self.model = model
 			self.load_metadata( )
 			return self.metadata
@@ -222,12 +223,13 @@ class Models( Claude ):
 			None: Updates metadata on this instance.
 		"""
 		self.metadata = self.get_client( ).models.retrieve( model_id=self.model ).model_dump( mode='json' )
+		self._metadata_model = self.model
 
 	def get_capabilities( self ) -> Dict[ str, Any ]:
 		"""Return advertised model capabilities.
 
 		Purpose:
-			Read the capability fields of the most recently retrieved model.
+			Read the last retrieved record without making an SDK call. Use retrieve to refresh it.
 
 		Returns:
 			Dict[ str, Any ]: Advertised model capabilities.
@@ -238,7 +240,7 @@ class Chat( Models ):
 	"""Generate text and retain structured provider results.
 
 	Purpose:
-		Generate text and retain structured provider results.
+		Build streaming and synchronous chat requests and expose text, tool calls and usage.
 
 	Attributes:
 		request (Dict[ str, Any ]): Current SDK arguments, excluding credentials.
@@ -274,7 +276,7 @@ class Chat( Models ):
 		"""Initialize provider state.
 
 		Purpose:
-			Prepare the client and instance fields without issuing a request.
+			Initialize the conversation, request options and response fields for the first turn.
 
 		Returns:
 			None.
@@ -355,14 +357,13 @@ class Chat( Models ):
 			bool: Reasoning support.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The model identifier is invalid or metadata lookup fails.
 		"""
 		try:
 			throw_if( 'model', model )
-			if not isinstance( model, str ):
-				raise TypeError( 'model must be a string.' )
 			self.model = model
-			self.load_metadata( )
+			if self._metadata_model != self.model:
+				self.load_metadata( )
 			return self.reasoning_supported( )
 		except Error:
 			raise
@@ -381,7 +382,7 @@ class Chat( Models ):
 			Check the selected model's advertised thinking capabilities.
 
 		Returns:
-			bool: True when the requested reasoning mode is available.
+			bool: True when the loaded record advertises adaptive thinking.
 		"""
 		capabilities = self.get_capabilities( )
 		thinking = capabilities.get( 'thinking' ) or { }
@@ -406,7 +407,7 @@ class Chat( Models ):
 			Wrap the supplied schema in the native output format.
 
 		Returns:
-			Dict[ str, Any ]: The json schema configuration.
+			Dict[ str, Any ]: The JSON schema configuration.
 		"""
 		return { 'type': 'json_schema', 'schema': self.format }
 
@@ -440,7 +441,7 @@ class Chat( Models ):
 			Include only selected settings and discard prior response state.
 
 		Returns:
-			Dict[ str, Any ]: Sdk generation arguments.
+			Dict[ str, Any ]: SDK arguments for the current turn.
 		"""
 		self.response = { }
 		self.output_text = ''
@@ -480,15 +481,13 @@ class Chat( Models ):
 			int: The input token count.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The prompt or model is invalid or token counting fails.
 		"""
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			if not isinstance( model, str ):
-				raise TypeError( 'model must be a string.' )
-			if not isinstance( prompt, str ) or not isinstance( instruct, str ):
-				raise TypeError( 'prompt and instruct must be strings.' )
+			if not isinstance( instruct, str ):
+				raise TypeError( 'instruct must be a string.' )
 			self.model = model
 			self.prompt = prompt
 			self.instruct = instruct
@@ -507,38 +506,91 @@ class Chat( Models ):
 			Logger( ).write( exception )
 			raise exception from e
 
+	def configure_options( self, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False, model: Optional[ str ] = None ) -> None:
+		"""Configure generation options for the selected model.
+
+		Purpose:
+			Check limits, message shapes and model capabilities before replacing the current settings.
+
+		Args:
+			instruct (str): Optional system instructions, empty by default.
+			max_tokens (int): Positive output token limit, default 4096.
+			reasoning (str): Reasoning option from reasoning_options, empty for the model default.
+			format (Optional[ Dict[ str, Any ] ]): Nonempty JSON schema, or None for unstructured output.
+			tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions, or None to omit tools.
+			history (Optional[ List[ Dict[ str, Any ] ] ]): Prior provider messages, or None for a new conversation.
+			cache (bool): Enable ephemeral caching, disabled by default.
+			model (Optional[ str ]): Selected model, or None to keep the current selection.
+
+		Returns:
+			None: Stores the validated options for streaming or synchronous generation.
+
+		Raises:
+			Error: An option is invalid or the model cannot support the requested reasoning mode.
+		"""
+		try:
+			if not isinstance( instruct, str ):
+				raise TypeError( 'instruct must be a string.' )
+			if type( max_tokens ) is not int or max_tokens <= 0:
+				raise ValueError( 'max_tokens must be a positive integer.' )
+			if reasoning != '' and reasoning not in self.reasoning_options:
+				raise ValueError( 'Unsupported reasoning option.' )
+			if format is not None and (not isinstance( format, dict ) or not format):
+				raise ValueError( 'format must be a nonempty JSON schema.' )
+			for items in (tools, history):
+				if items is not None and (not isinstance( items, list ) or any( not isinstance( item, dict ) for item in items )):
+					raise TypeError( 'tools and history must be lists of dictionaries.' )
+			if not isinstance( cache, bool ):
+				raise TypeError( 'cache must be a boolean.' )
+			previous_model = self.model
+			previous_record = self._metadata_model, self.metadata
+			if model is not None:
+				self.model = model
+			try:
+				if reasoning:
+					if self._metadata_model != self.model:
+						self.load_metadata( )
+					if not self.reasoning_supported( ):
+						raise ValueError( 'The selected model does not advertise the requested reasoning mode.' )
+					if reasoning != 'adaptive':
+						effort = self.get_capabilities( ).get( 'effort' ) or { }
+						if not (effort.get( reasoning ) or { }).get( 'supported' ):
+							raise ValueError( 'The selected model does not support this effort.' )
+			except Exception:
+				self.model = previous_model
+				self._metadata_model, self.metadata = previous_record
+				raise
+			self.instruct = instruct
+			self.max_tokens = max_tokens
+			self.reasoning = reasoning
+			self.format = format
+			self.tools = tools if tools is not None else [ ]
+			self.history = history if history is not None else [ ]
+			self.cache = cache
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Chat'
+			exception.method = 'configure_options( self, **args ) -> None'
+			Logger( ).write( exception )
+			raise exception from e
+
 	def prepare_request( self ) -> None:
 		"""Prepare the current generation request.
 
 		Purpose:
-			Check limits and model support before constructing SDK arguments.
+			Build a request from settings supplied directly on this instance.
 
 		Returns:
 			None: Updates the request on this instance.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The current configuration is invalid or request construction fails.
 		"""
 		try:
-			if type( self.max_tokens ) is not int or self.max_tokens <= 0:
-				raise ValueError( 'max_tokens must be a positive integer.' )
-			if self.reasoning != '' and self.reasoning not in self.reasoning_options:
-				raise ValueError( 'Unsupported reasoning option.' )
-			if self.format is not None and (not isinstance( self.format, dict ) or not self.format):
-				raise ValueError( 'format must be a nonempty JSON schema.' )
-			for items in (self.tools, self.history):
-				if not isinstance( items, list ) or any( not isinstance( item, dict ) for item in items ):
-					raise TypeError( 'tools and history must be lists of dictionaries.' )
-			if not isinstance( self.cache, bool ):
-				raise TypeError( 'cache must be a boolean.' )
-			if self.reasoning and self.reasoning != 'none':
-				self.load_metadata( )
-				if not self.reasoning_supported( ):
-					raise ValueError( 'The selected model does not advertise the requested reasoning mode.' )
-				if self.reasoning != 'adaptive':
-					effort = self.get_capabilities( ).get( 'effort' ) or { }
-					if not (effort.get( self.reasoning ) or { }).get( 'supported' ):
-						raise ValueError( 'The selected model does not support this effort.' )
+			self.configure_options( self.instruct, self.max_tokens, self.reasoning, self.format, self.tools, self.history, self.cache )
 			self.build_request( )
 		except Error:
 			raise
@@ -564,10 +616,7 @@ class Chat( Models ):
 		self.tool_calls = [ block for block in blocks if block[ 'type' ] == 'tool_use' ]
 		self.usage = self.response[ 'usage' ]
 
-	def generate_text( self, prompt: str, model: str, instruct: str = '', max_tokens: int=4096,
-		reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None,
-		tools: Optional[ List[ Dict[ str, Any ] ] ] = None,
-		history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False ) -> str:
+	def generate_text( self, prompt: str, model: str, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False ) -> str:
 		"""Return generated text.
 
 		Purpose:
@@ -578,35 +627,24 @@ class Chat( Models ):
 			model (str): Nonblank provider model identifier.
 			instruct (str): Optional system instructions, empty by default.
 			max_tokens (int): Positive output token limit, default 4096.
-			reasoning (str): Model-supported effort, empty for provider defaults.
-			format (Optional[ Dict[ str, Any ] ]): Optional nonempty output JSON schema.
-			tools (Optional[ List[ Dict[ str, Any ] ] ]): Optional native tool definitions.
-			history (Optional[ List[ Dict[ str, Any ] ] ]): Optional conversation messages in provider format.
+			reasoning (str): Reasoning option from reasoning_options, empty for the model default.
+			format (Optional[ Dict[ str, Any ] ]): Nonempty JSON schema, or None for unstructured output.
+			tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions, or None to omit tools.
+			history (Optional[ List[ Dict[ str, Any ] ] ]): Prior provider messages, or None for a new conversation.
 			cache (bool): Enable ephemeral caching, disabled by default.
 
 		Returns:
 			str: Generated text.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The input is invalid or generation fails.
 		"""
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			if not isinstance( model, str ):
-				raise TypeError( 'model must be a string.' )
-			if not isinstance( prompt, str ) or not isinstance( instruct, str ):
-				raise TypeError( 'prompt and instruct must be strings.' )
-			self.model = model
+			self.configure_options( instruct, max_tokens, reasoning, format, tools, history, cache, model=model )
 			self.prompt = prompt
-			self.instruct = instruct
-			self.max_tokens = max_tokens
-			self.reasoning = reasoning
-			self.format = format
-			self.tools = tools if tools is not None else [ ]
-			self.history = history if history is not None else [ ]
-			self.cache = cache
-			self.prepare_request( )
+			self.build_request( )
 			self.response = self.get_client( ).messages.create(
 				**self.request ).model_dump( mode='json' )
 			self.capture_response( )
@@ -621,11 +659,7 @@ class Chat( Models ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def generate_text_stream( self, prompt: str, model: str, instruct: str = '',
-		max_tokens: int=4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None,
-		tools: Optional[ List[ Dict[ str, Any ] ] ] = None,
-		history: Optional[ List[ Dict[ str, Any ] ] ] = None,
-		cache: bool = False ) -> Iterator[ str ]:
+	def generate_text_stream( self, prompt: str, model: str, instruct: str = '', max_tokens: int = 4096, reasoning: str = '', format: Optional[ Dict[ str, Any ] ] = None, tools: Optional[ List[ Dict[ str, Any ] ] ] = None, history: Optional[ List[ Dict[ str, Any ] ] ] = None, cache: bool = False ) -> Iterator[ str ]:
 		"""Yield generated text fragments.
 
 		Purpose:
@@ -636,35 +670,24 @@ class Chat( Models ):
 			model (str): Nonblank provider model identifier.
 			instruct (str): Optional system instructions, empty by default.
 			max_tokens (int): Positive output token limit, default 4096.
-			reasoning (str): Model-supported effort, empty for provider defaults.
-			format (Optional[ Dict[ str, Any ] ]): Optional nonempty output JSON schema.
-			tools (Optional[ List[ Dict[ str, Any ] ] ]): Optional native tool definitions.
-			history (Optional[ List[ Dict[ str, Any ] ] ]): Optional conversation messages in provider format.
+			reasoning (str): Reasoning option from reasoning_options, empty for the model default.
+			format (Optional[ Dict[ str, Any ] ]): Nonempty JSON schema, or None for unstructured output.
+			tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions, or None to omit tools.
+			history (Optional[ List[ Dict[ str, Any ] ] ]): Prior provider messages, or None for a new conversation.
 			cache (bool): Enable ephemeral caching, disabled by default.
 
 		Returns:
 			Iterator[ str ]: Generated text fragments.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The input is invalid or the response stream fails.
 		"""
 		try:
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			if not isinstance( model, str ):
-				raise TypeError( 'model must be a string.' )
-			if not isinstance( prompt, str ) or not isinstance( instruct, str ):
-				raise TypeError( 'prompt and instruct must be strings.' )
-			self.model = model
+			self.configure_options( instruct, max_tokens, reasoning, format, tools, history, cache, model=model )
 			self.prompt = prompt
-			self.instruct = instruct
-			self.max_tokens = max_tokens
-			self.reasoning = reasoning
-			self.format = format
-			self.tools = tools if tools is not None else [ ]
-			self.history = history if history is not None else [ ]
-			self.cache = cache
-			self.prepare_request( )
+			self.build_request( )
 			with self.get_client( ).messages.stream( **self.request ) as stream:
 				yield from stream.text_stream
 				self.response = stream.get_final_message( ).model_dump( mode='json' )
@@ -752,7 +775,7 @@ class Images( Models ):
 		"""Initialize Images state.
 
 		Purpose:
-			Prepare instance fields without contacting the provider.
+			Initialize image sources, output limits and response storage.
 
 		Returns:
 			None.
@@ -771,7 +794,7 @@ class Images( Models ):
 		"""List compatible model identifiers.
 
 		Purpose:
-			Return choices for the selected operation.
+			Expose the supported choices for this provider operation.
 
 		Returns:
 			List[ str ]: Compatible model identifiers.
@@ -784,7 +807,7 @@ class Images( Models ):
 		"""List supported image media types.
 
 		Purpose:
-			Return choices for the selected operation.
+			Expose the supported choices for this provider operation.
 
 		Returns:
 			List[ str ]: Supported image media types.
@@ -801,7 +824,7 @@ class Images( Models ):
 			List[ Dict[ str, Any ] ]: Encoded image blocks.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: An image format is unsupported or a source cannot be read.
 		"""
 		try:
 			blocks = [ ]
@@ -823,8 +846,7 @@ class Images( Models ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str = '',
-		max_tokens: int=4096 ) -> str:
+	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str = '', max_tokens: int = 4096 ) -> str:
 		"""Analyze one or more local images.
 
 		Purpose:
@@ -841,18 +863,15 @@ class Images( Models ):
 			str: Visible model answer.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: An image cannot be read or the vision request fails.
 		"""
 		try:
 			throw_if( 'text', text )
-			if not isinstance( text, str ):
-				raise TypeError( 'text must be a string.' )
 			throw_if( 'path', path )
-			if not isinstance( path, (str, list) ) or (isinstance( path, list ) and any( not isinstance( item, str ) or not item.strip( ) for item in path )):
+			if not isinstance( path, str ) and (not isinstance( path, list ) or
+				any( not isinstance( item, str ) or not item.strip( ) for item in path )):
 				raise ValueError( 'path requires nonblank strings.' )
 			throw_if( 'model', model )
-			if not isinstance( model, str ):
-				raise TypeError( 'model must be a string.' )
 			if not isinstance( instruct, str ):
 				raise TypeError( 'instruct must be a string.' )
 			if type( max_tokens ) is not int or max_tokens < 1:
@@ -928,7 +947,7 @@ class Files( Claude ):
 		"""Initialize Files state.
 
 		Purpose:
-			Prepare instance fields without contacting the provider.
+			Initialize upload, pagination and document question settings.
 
 		Returns:
 			None.
@@ -959,7 +978,7 @@ class Files( Claude ):
 			Dict[ str, Any ]: Uploaded file metadata.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The file cannot be read or the provider rejects the upload.
 		"""
 		try:
 			throw_if( 'path', path )
@@ -977,7 +996,7 @@ class Files( Claude ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def list( self, limit: int=100, page: str = '' ) -> Dict[ str, Any ]:
+	def list( self, limit: int = 100, page: str = '' ) -> Dict[ str, Any ]:
 		"""List files.
 
 		Purpose:
@@ -991,7 +1010,7 @@ class Files( Claude ):
 			Dict[ str, Any ]: File listing and pagination metadata.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The provider cannot return the requested records.
 		"""
 		try:
 			if type( limit ) is not int or not 1 <= limit <= 1000:
@@ -1018,7 +1037,7 @@ class Files( Claude ):
 		"""Retrieve a file.
 
 		Purpose:
-			Use the provider file identifier.
+			Look up the uploaded file by its provider identifier.
 
 		Args:
 			file_id (str): Provider file identifier.
@@ -1027,7 +1046,7 @@ class Files( Claude ):
 			Dict[ str, Any ]: Provider response metadata.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The identifier is invalid or the provider cannot retrieve the record.
 		"""
 		try:
 			throw_if( 'file_id', file_id )
@@ -1050,7 +1069,7 @@ class Files( Claude ):
 		"""Delete a file.
 
 		Purpose:
-			Use the provider file identifier.
+			Permanently remove the selected file from provider storage.
 
 		Args:
 			file_id (str): Provider file identifier.
@@ -1059,7 +1078,7 @@ class Files( Claude ):
 			Dict[ str, Any ]: Provider response metadata.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The identifier is invalid or the provider rejects deletion.
 		"""
 		try:
 			throw_if( 'file_id', file_id )
@@ -1091,7 +1110,7 @@ class Files( Claude ):
 			bytes: File bytes.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The file is unavailable or cannot be downloaded.
 		"""
 		try:
 			throw_if( 'file_id', file_id )
@@ -1125,7 +1144,7 @@ class Files( Claude ):
 			Dict[ str, Any ]: Document input block.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The file reference cannot be prepared for the document request.
 		"""
 		try:
 			return { 'type': 'document', 'source': { 'type': 'file', 'file_id': self.file_id } }
@@ -1149,7 +1168,7 @@ class Files( Claude ):
 			str: Visible answer text.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The provider cannot answer the question using the selected resources.
 		"""
 		try:
 			blocks = [ ]
@@ -1173,7 +1192,7 @@ class Files( Claude ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def summarize( self, file_id: str, model: str, max_tokens: int=4096 ) -> str:
+	def summarize( self, file_id: str, model: str, max_tokens: int = 4096 ) -> str:
 		"""Summarize a document.
 
 		Purpose:
@@ -1188,15 +1207,13 @@ class Files( Claude ):
 			str: Document summary.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The document is unavailable or generation fails.
 		"""
 		try:
 			throw_if( 'file_id', file_id )
+			throw_if( 'model', model )
 			if not isinstance( file_id, str ):
 				raise TypeError( 'file_id must be a string.' )
-			throw_if( 'model', model )
-			if not isinstance( model, str ):
-				raise TypeError( 'model must be a string.' )
 			if type( max_tokens ) is not int or max_tokens < 1:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_id = file_id
@@ -1215,7 +1232,7 @@ class Files( Claude ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def search( self, file_id: str, query: str, model: str, max_tokens: int=4096 ) -> str:
+	def search( self, file_id: str, query: str, model: str, max_tokens: int = 4096 ) -> str:
 		"""Query a document.
 
 		Purpose:
@@ -1231,18 +1248,14 @@ class Files( Claude ):
 			str: Document answer.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The query or identifier is invalid or retrieval fails.
 		"""
 		try:
 			throw_if( 'file_id', file_id )
+			throw_if( 'query', query )
+			throw_if( 'model', model )
 			if not isinstance( file_id, str ):
 				raise TypeError( 'file_id must be a string.' )
-			throw_if( 'query', query )
-			if not isinstance( query, str ):
-				raise TypeError( 'query must be a string.' )
-			throw_if( 'model', model )
-			if not isinstance( model, str ):
-				raise TypeError( 'model must be a string.' )
 			if type( max_tokens ) is not int or max_tokens < 1:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_id = file_id
@@ -1262,7 +1275,7 @@ class Files( Claude ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def survey( self, file_ids: List[ str ], prompt: str, model: str, max_tokens: int=4096 ) -> str:
+	def survey( self, file_ids: List[ str ], prompt: str, model: str, max_tokens: int = 4096 ) -> str:
 		"""Survey multiple documents.
 
 		Purpose:
@@ -1278,18 +1291,14 @@ class Files( Claude ):
 			str: Cross-document answer.
 
 		Raises:
-			Error: If validation or provider processing fails.
+			Error: The resource list is invalid or the provider cannot answer the question.
 		"""
 		try:
 			throw_if( 'file_ids', file_ids )
 			if not isinstance( file_ids, list ) or any( not isinstance( item, str ) or not item.strip( ) for item in file_ids ):
 				raise ValueError( 'file_ids requires nonblank strings.' )
 			throw_if( 'prompt', prompt )
-			if not isinstance( prompt, str ):
-				raise TypeError( 'prompt must be a string.' )
 			throw_if( 'model', model )
-			if not isinstance( model, str ):
-				raise TypeError( 'model must be a string.' )
 			if type( max_tokens ) is not int or max_tokens < 1:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_ids = file_ids

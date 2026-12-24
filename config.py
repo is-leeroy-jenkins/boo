@@ -389,8 +389,7 @@ CLASS_MODE_MAP = { 'GPT': GPT_MODES, 'Gemini': GEMINI_MODES, 'Grok': GROK_MODES,
 	'Claude': CLAUDE_MODES, 'Mistral': MISTRAL_MODES }
 
 # Provider modes awaiting UI integration
-PROVIDER_PENDING_MODES = { 'Claude': [ 'Files' ],
-	'Mistral': [ 'Embeddings', 'Files', 'Libraries' ] }
+PROVIDER_PENDING_MODES = { }
 
 LOGO_MAP = { 'GPT': GPT_LOGO, 'Gemini': GEMINI_LOGO, 'Grok': GROK_LOGO,
 	'Claude': CLAUDE_LOGO, 'Mistral': MISTRAL_LOGO }

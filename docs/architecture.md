@@ -9,7 +9,7 @@ Boo uses a conventional layered structure:
    status messages.
 2. **Application orchestration layer** reads user selections, validates required inputs, updates
    `st.session_state`, and routes work to the selected provider.
-3. **Provider wrapper layer** encapsulates OpenAI, Google Gemini, and xAI Grok SDK calls behind
+3. **Provider layer** encapsulates OpenAI, Google Gemini, xAI, Anthropic, and Mistral SDK calls behind
    provider-specific Python classes.
 4. **Persistence and file layer** handles temporary uploads, provider files, vector stores, and
    downloadable outputs.
@@ -36,6 +36,10 @@ app.py
  |
  +--> grok.py   ----> xAI Grok APIs
  |
+ +--> claude.py ----> Anthropic APIs
+ |
+ +--> mistral.py ---> Mistral APIs
+ |
  +--> local files, session state, temporary artifacts, and documentation assets
 ```
 
@@ -44,23 +48,23 @@ app.py
 | Module                         | Architectural Role           | Primary Responsibility                                                                           |
 |--------------------------------|------------------------------|--------------------------------------------------------------------------------------------------|
 | `app.py`                       | UI shell and workflow router | Owns Streamlit layout, session state, model selection, workflow selection, and result rendering. |
-| `gpt.py`                       | OpenAI provider wrapper      | Encapsulates GPT text, images, audio, embeddings, files, vector stores, and assistant workflows. |
-| `gemini.py`                    | Gemini provider wrapper      | Encapsulates Gemini text, multimodal, file, and grounded-generation workflows.                   |
-| `grok.py`                      | Grok provider wrapper        | Encapsulates xAI Grok text, image-capable, file, embedding, and vector-store workflows.          |
-| `claude.py` | Anthropic wrapper | Chat, image analysis and provider Files. |
-| `mistral.py` | Mistral wrapper | Chat, images, audio, embeddings, Files/OCR and indexed document Libraries. |
+| `gpt.py`                       | OpenAI provider module      | Encapsulates GPT text, images, audio, embeddings, files, vector stores, and assistant workflows. |
+| `gemini.py`                    | Gemini provider module      | Encapsulates Gemini text, multimodal, file, and grounded-generation workflows.                   |
+| `claude.py`                    | Claude provider module       | Provides Claude Chat, image analysis, and Files operations.                                      |
+| `mistral.py`                   | Mistral provider module      | Provides Chat, Images, Audio, Embeddings, Files/OCR, and Libraries operations.                   |
+| `grok.py`                      | Grok provider module        | Encapsulates xAI Grok text, image-capable, file, embedding, and vector-store workflows.          |
 | `config.py`                    | Configuration boundary       | Centralizes API keys, model names, feature flags, local paths, and constants.                    |
 | `booger.py` or logging helpers | Error handling               | Normalizes exception capture, metadata assignment, and user/developer-facing logging.            |
 | `docs/`                        | Documentation source         | Stores MkDocs Markdown pages and API reference pages.                                            |
 
 ## Provider Isolation
 
-The provider wrappers are intentionally separate from the Streamlit page code. This provides four
+The provider modules are intentionally separate from the Streamlit page code. This provides four
 practical benefits:
 
-1. **Maintainability**: provider SDK changes can be handled inside the wrapper without rewriting UI
+1. **Maintainability**: provider SDK changes can be handled inside the provider module without rewriting UI
    logic.
-2. **Testability**: wrapper methods can be tested independently from Streamlit rendering.
+2. **Testability**: provider class methods can be tested independently from Streamlit rendering.
 3. **Portability**: provider-specific credential handling stays close to provider-specific calls.
 4. **Documentation quality**: classes and methods can be documented through docstrings and rendered
    by `mkdocstrings`.
@@ -89,11 +93,13 @@ Boo
  |
  +-- Provider Router
  |    |
- |    +-- OpenAI GPT wrapper
- |    +-- Google Gemini wrapper
- |    +-- xAI Grok wrapper
+ |    +-- OpenAI GPT provider module
+ |    +-- Google Gemini provider module
+ |    +-- xAI Grok provider module
+ |    +-- Anthropic Claude provider module
+ |    +-- Mistral provider module
  |
- +-- Provider Services
+ +-- Provider Classes
  |    |
  |    +-- chat/text generation
  |    +-- image workflows
@@ -117,11 +123,11 @@ A normal user request follows this sequence:
 2. The UI writes the selected values into `st.session_state`.
 3. The user provides input such as a prompt, image, document, file, or configuration option.
 4. The application validates that the required inputs exist.
-5. The application routes the request to the selected provider wrapper.
-6. The provider wrapper validates method arguments and credentials.
-7. The wrapper creates the provider client only when needed.
-8. The wrapper sends the request to the provider SDK or API.
-9. The wrapper returns a normalized response to the Streamlit layer.
+5. The application routes the request to the selected provider module.
+6. The provider module validates method arguments and credentials.
+7. The provider module creates the provider client only when needed.
+8. The provider module sends the request to the provider SDK or API.
+9. The provider module returns a normalized response to the Streamlit layer.
 10. The UI renders the response and stores any reusable result in `st.session_state`.
 
 ## Session-State Design
@@ -146,9 +152,9 @@ image_response
 audio_response
 ```
 
-## Provider Wrapper Contract
+## Provider Class Contract
 
-Each provider wrapper should follow a stable method contract:
+Each provider class should follow a stable method contract:
 
 | Contract Element | Requirement |
 | --- | --- |
@@ -216,10 +222,10 @@ These directives are resolved by `mkdocstrings` during `mkdocs build`.
 When adding a new provider or workflow, use this sequence:
 
 1. Add provider configuration values to `config.py`.
-2. Create a provider wrapper module with import-safe classes.
+2. Create a provider module with import-safe classes.
 3. Add typed methods with Google-style docstrings.
 4. Add Streamlit UI controls only after the provider method works independently.
-5. Route the UI workflow to the wrapper method.
+5. Route the UI workflow to the provider class method.
 6. Store results in workflow-specific session-state keys.
 7. Add or update the provider API documentation page.
 8. Run `mkdocs build` and verify that API reference generation still succeeds.

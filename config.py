@@ -334,9 +334,25 @@ GEMINI_EDITING = [ 'gemini-2.5-flash-image', 'gemini-2.5-flash-lite',
 
 MISTRAL_LOGO = r'resources/images/mistral.png'
 
+MISTRAL_MODES = [ ]
+
+MISTRAL_GENERATION = [  ]
+
+MISTRAL_ANALYSIS = [  ]
+
+MISTRAL_EDITING = [ ]
+
 # ---------------- CLAUDE CONFIG ------------------
 
 CLAUDE_LOGO = r'resources/images/claude.png'
+
+CLAUDE_MODES = [ ]
+
+CLAUDE_GENERATION = [  ]
+
+CLAUDE_ANALYSIS = [  ]
+
+CLAUDE_EDITING = [ ]
 
 # ----------------- MAPS ---------------------------
 

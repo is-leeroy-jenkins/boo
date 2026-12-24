@@ -19,11 +19,10 @@
 ___
 
 Boo is a Python application for running provider-aware
-artificial intelligence workflows across OpenAI GPT, Google Gemini, and xAI Grok. It supports text
-generation, image generation and analysis, image editing, audio transcription, audio translation,
-text-to-speech, embeddings, document question answering, file operations, vector stores,
-file-search stores, Google Cloud bucket workflows, prompt engineering, data export, and
-SQLite-backed data management.
+artificial intelligence workflows across OpenAI GPT, Google Gemini, xAI Grok, Anthropic Claude, and
+Mistral. The interface exposes provider-specific text, image, audio, embedding, file, document Q&A,
+and indexed-library operations alongside vector stores, prompt management, data export, and
+SQLite-backed data management. Available operations vary by provider.
 
 Boo is designed for federal data analysis, budget execution support, document review, knowledge
 retrieval, prompt management, multimodal artificial intelligence experimentation, and controlled
@@ -89,9 +88,8 @@ The model is useful for:
 
 ## 🧰 Overview
 
-Boo wraps provider-specific helper modules and exposes them through a single Streamlit interface.
-The application uses a sidebar provider selector and a provider-filtered mode selector to present only
-workflows supported by the selected provider.
+Boo exposes provider-specific Python modules through a single Streamlit interface. The application
+uses provider and mode selectors to present workflows supported by the selected provider.
 
 Provider modules imported by the application include:
 
@@ -99,13 +97,15 @@ Provider modules imported by the application include:
 | -------- | ----------- | ----------------------------------------------------------------------------- |
 | GPT      | `gpt.py`    | OpenAI text, image, audio, embedding, file, and vector-store workflows        |
 | Gemini   | `gemini.py` | Gemini text, image, audio, embedding, file-search, and Google Cloud workflows |
+| Claude   | `claude.py` | Claude text, image analysis, Files, and local document Q&A |
+| Mistral  | `mistral.py` | Mistral text, images, audio, embeddings, Files/OCR, and Libraries |
 | Grok     | `grok.py`   | xAI Grok text, image, collection, and provider-supported workflows            |
 | Claude   | `claude.py` | Anthropic text, image analysis, document Q&A and Files workflows |
 | Mistral  | `mistral.py` | Text, images, audio, embeddings, document Q&A, Files/OCR and Libraries |
 
-The app initializes provider API keys, Google service keys, cloud settings, session-state defaults,
-provider-wrapper aliases, chat history, prompt records, embedding tables, and imported data tables.
-It then dispatches each mode through shared wrapper names such as `Chat`, `Images`, `Embeddings`,
+The app reads provider API keys from environment-backed configuration, initializes Google service keys, cloud settings, and session-state defaults,
+provider-specific state, chat history, prompt records, embedding tables, and imported data tables.
+It then dispatches each mode through shared class names such as `Chat`, `Images`, `Embeddings`,
 `TTS`, `Transcription`, `Translation`, `Files`, `VectorStores`, `FileSearch`, and `CloudBuckets`.
 
 ## ✨ Features
@@ -144,18 +144,41 @@ It then dispatches each mode through shared wrapper names such as `Chat`, `Image
 | Mode                   | Description                                                                                                                                      |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `Text`                 | Provider-aware text generation with system prompts, tools, grounding, URL context, vector/collection retrieval, response schemas, and streaming. |
-| `Images`               | Image generation, image analysis, and image editing through provider-specific image wrappers.                                                    |
-| `Audio`                | Text-to-speech, audio transcription, audio translation, uploaded audio processing, recording, and playback.                                      |
-| `Embedding`            | Text normalization, chunking, embedding generation, metrics, usage, and vector inspection.                                                       |
+| `Images`               | Image generation, image analysis, and image editing through provider-specific image support.                                                    |
+| `Audio`                | Task-specific speech synthesis or transcription for Mistral; other operations depend on provider support.                                      |
+| `Embeddings`           | Text normalization, chunking, embedding generation, metrics, usage, and vector inspection.                                                       |
 | `Document Q&A`         | Upload and process documents, retrieve relevant chunks, and ask document-grounded questions.                                                     |
-| `Libraries`            | Manage Mistral document indexes, check document processing status and query one or more libraries. |
-| `Files`                | Manage provider file upload, retrieval, listing, metadata, and deletion workflows.                                                               |
+| `Libraries`            | Create and manage Mistral document libraries, check indexing status, and query one or more libraries. |
+| `Files`                | Upload, list, retrieve, extract, download where permitted, ask questions, summarize, survey, and delete provider files.                                                               |
 | `Vector Stores`        | Create, retrieve, delete, batch, upload, and attach files to provider vector stores or collection-like storage.                                  |
 | `File Search Stores`   | Manage Gemini file-search stores and upload supported files.                                                                                     |
 | `Google Cloud Buckets` | Create, retrieve, delete, and upload files to Google Cloud bucket-backed workflows.                                                              |
 | `Prompt Engineering`   | Manage reusable prompts in the local SQLite `Prompts` table.                                                                                     |
 | `Export`               | Export local data, prompts, and application assets where configured.                                                                             |
 | `Data Management`      | Import, browse, edit, profile, filter, aggregate, visualize, administer, and query SQLite data.                                                  |
+
+### Provider Capability Matrix
+
+| Boo mode / operation | GPT | Gemini | Grok | Claude | Mistral |
+| --- | --- | --- | --- | --- | --- |
+| Text | Yes | Yes | Yes | Yes | Yes |
+| Image generation | Yes | Yes | Yes | — | Yes |
+| Image analysis | Yes | Yes | Yes | Yes | Yes |
+| Image editing | Yes | Yes | Yes | — | — |
+| Audio speech synthesis | Yes | Yes | Yes | — | Yes |
+| Audio transcription | Yes | Yes | Yes | — | Yes |
+| Audio translation | Yes | Yes | — | — | — |
+| Embeddings | Yes | Yes | — | — | Yes |
+| Document Q&A | Yes | Yes | Yes | Yes | Yes |
+| Files | Yes | Yes | Yes | Yes | Yes |
+| Vector Stores / Collections | Vector Stores | — | Collections | — | — |
+| File Search Stores | — | Yes | — | — | — |
+| Google Cloud Buckets | — | Yes | — | — | — |
+| Libraries | — | — | — | — | Yes |
+
+Prompt Engineering, Export, and Data Management are application modes available independently of
+provider-specific API operations. Model options are maintained in `config.py`; an operation may
+still require a valid key, model access, and provider account permissions.
 
 ## 🛠️ Requirements
 
@@ -164,8 +187,10 @@ It then dispatches each mode through shared wrapper names such as `Chat`, `Image
 | Python 3.10+                           | Runtime environment                                                                |
 | Streamlit                              | Web application framework                                                          |
 | OpenAI Python SDK                      | GPT provider workflows                                                             |
+| Anthropic Python SDK                   | Claude provider workflows                                                          |
+| Mistral Python SDK                     | Mistral provider workflows                                                         |
 | google-genai / Gemini SDK dependencies | Gemini provider workflows                                                          |
-| xAI / Grok wrapper dependencies        | Grok provider workflows                                                            |
+| xAI SDK        | Grok provider workflows                                                            |
 | pandas                                 | DataFrame operations, SQL import, table display, and export workflows              |
 | numpy                                  | Vector math and cosine similarity                                                  |
 | plotly.express / plotly.graph_objects  | Interactive visualizations                                                         |
@@ -181,13 +206,13 @@ It then dispatches each mode through shared wrapper names such as `Chat`, `Image
 
 ## 🔑 API Key Setup
 
-Boo reads API and cloud configuration from `config.py`, environment variables, and Streamlit session
-state. Sidebar-entered values override configuration defaults for the current session and mirror the
-values into environment variables.
+Boo loads provider API keys from environment-backed `config.py` constants. Set credentials before starting the application; provider operations require the matching key and account access.
 
 | Key / Setting             | Used For                                      |
 | ------------------------- | --------------------------------------------- |
 | `OPENAI_API_KEY`          | GPT/OpenAI API access                         |
+| `ANTHROPIC_API_KEY`       | Claude API access                            |
+| `MISTRAL_API_KEY`         | Mistral API access                           |
 | `GEMINI_API_KEY`          | Gemini API access                             |
 | `GOOGLE_API_KEY`          | Google API access and Gemini-related services |
 | `GOOGLE_CSE_ID`           | Google Custom Search integration              |
@@ -203,6 +228,8 @@ Helpful setup references:
 * [OpenAI API Key](https://github.com/is-leeroy-jenkins/Buddy/blob/main/resources/setup/openai.md)
 * [Grok API Key](https://github.com/is-leeroy-jenkins/Buddy/blob/main/resources/setup/xai.md)
 * [Gemini API Key](https://github.com/is-leeroy-jenkins/Buddy/blob/main/resources/setup/gemini.md)
+* Anthropic: set `ANTHROPIC_API_KEY`
+* Mistral: set `MISTRAL_API_KEY`
 
 ## 📦 Installation
 
@@ -260,6 +287,8 @@ export GEOAPIFY_API_KEY="your-geoapify-api-key"
 export GOOGLE_CLOUD_PROJECT_ID="your-google-cloud-project-id"
 export GOOGLE_CLOUD_LOCATION="us-central1"
 export XAI_API_KEY="your-xai-api-key"
+export ANTHROPIC_API_KEY="your-anthropic-api-key"
+export MISTRAL_API_KEY="your-mistral-api-key"
 ```
 
 Windows PowerShell:
@@ -275,6 +304,8 @@ setx GEOAPIFY_API_KEY "your-geoapify-api-key"
 setx GOOGLE_CLOUD_PROJECT_ID "your-google-cloud-project-id"
 setx GOOGLE_CLOUD_LOCATION "us-central1"
 setx XAI_API_KEY "your-xai-api-key"
+setx ANTHROPIC_API_KEY "your-anthropic-api-key"
+setx MISTRAL_API_KEY "your-mistral-api-key"
 ```
 
 Important `config.py` objects include:
@@ -283,7 +314,7 @@ Important `config.py` objects include:
 | ------------------------------------------- | ----------------------------------------------------- |
 | `PROVIDERS`                                 | Provider names and backing module labels              |
 | `GPT_MODES` / `GEMINI_MODES` / `GROK_MODES` | Provider-specific mode lists                          |
-| `MODE_CLASS_MAP` / `PROVIDER_CLASS_MAP`     | Mode-to-wrapper routing                               |
+| `MODE_CLASS_MAP` / `PROVIDER_CLASS_MAP`     | Mode-to-provider-class routing                               |
 | `CLASS_MODE_MAP`                            | Provider-to-mode routing before runtime filtering     |
 | `LOGO_MAP`                                  | Provider logo mapping for the sidebar                 |
 | `DB_PATH`                                   | SQLite database path                                  |
@@ -306,10 +337,10 @@ http://localhost:8501
 
 ## 🧠 Provider Dispatch
 
-Boo uses common wrapper names and provider-specific modules to keep the UI stable while switching
-between GPT, Gemini, and Grok.
+Boo uses common provider class names and provider-specific modules to keep the UI stable while switching
+between GPT, Gemini, Grok, Claude, and Mistral.
 
-| Dispatch Function            | Wrapper Returned |
+| Dispatch Function            | Provider Class |
 | ---------------------------- | ---------------- |
 | `get_chat_module()`          | `Chat`           |
 | `get_images_module()`        | `Images`         |
@@ -320,15 +351,19 @@ between GPT, Gemini, and Grok.
 | `get_files_module()`         | `Files`          |
 | `get_vectorstores_module()`  | `VectorStores`   |
 | `get_file_search_module()`   | `FileSearch`     |
+| `get_provider_instance("Libraries")` | Mistral `Libraries` |
 | `get_cloud_buckets_module()` | `CloudBuckets`   |
 
-The sidebar uses provider mode filtering so a provider only exposes modes that are configured and
-supported by the available wrapper classes.
+The sidebar filters modes to the selected provider's configured capabilities. Claude exposes Text,
+Images (analysis), Document Q&A, and Files. Mistral exposes Text, Images (generation and analysis),
+Audio (speech and transcription), Embeddings, Document Q&A, Files, and Libraries. Image editing
+is not available for either provider in the current UI. The provider matrix below describes these
+differences explicitly.
 
 ## 💬 Text Generation
 
 The `Text` mode provides provider-aware chat and text generation through the selected provider's
-`Chat` wrapper.
+`Chat` provider class.
 
 Supported control groups include:
 
@@ -344,11 +379,11 @@ Text mode supports:
 
 * GPT vector store IDs for file-search-enabled responses.
 * Gemini Google Search grounding.
-* Gemini file-search store names when exposed by the wrapper.
+* Gemini file-search store names when exposed by the provider class.
 * Grok collection IDs and configured xAI collection labels.
 * Conversation or single-turn input modes.
 * Provider-safe JSON schema payload construction for GPT and Grok.
-* Source rendering when a provider wrapper exposes grounding or file-search sources.
+* Source rendering when a provider class exposes grounding or file-search sources.
 
 ## 📷 Images
 
@@ -413,27 +448,25 @@ Embedding controls include:
 * Usage metadata display.
 * Data editor rendering for embedding vectors.
 
-## Claude and Mistral
+### Claude
 
-Set `ANTHROPIC_API_KEY` or `MISTRAL_API_KEY` in the environment before launching Boo.
-The sidebar exposes provider-specific modes without adding unsupported operations.
+Claude's `Text` mode uses the `Chat` provider class for text generation, streaming, reasoning controls,
+tools supported by Claude, structured responses, source citations, and usage metadata.
+`Images` supports image analysis only. Claude's `Files` mode supports upload, cursor-based listing,
+metadata retrieval, deletion, model-grounded search, summary, multi-file survey, and model-generated
+extraction of visible content. The original file can be downloaded only when Anthropic marks the
+file as downloadable. The dedicated Document Q&A mode uses Boo's local document retrieval and the
+Claude Chat class; it does not depend on Anthropic Files.
 
-| Mode | Claude | Mistral |
-| --- | --- | --- |
-| Text and Document Q&A | Supported | Supported |
-| Image analysis | Supported | Supported |
-| Image generation | — | Supported |
-| Speech synthesis and transcription | — | Supported |
-| Embeddings | — | Supported |
-| Files | Supported | Supported, including OCR extraction |
-| Libraries | — | Supported |
+### Mistral
 
-Files supports upload, list, metadata, deletion, extraction, questions, summaries and surveys.
-Claude extraction is model-generated transcription; only downloadable Claude artifacts can be
-downloaded. Mistral extraction uses OCR and its Files API supports downloading originals.
-Mistral Libraries is a separate indexed-document workflow rather than an OpenAI vector store.
-Create or select a library, upload a document, check indexing status, then query one or more
-libraries with grounding references and usage. See the [user guide](docs/user-guide.md).
+Mistral's `Text` mode uses native Chat/Conversations controls. `Images` supports generation and
+analysis; editing is unavailable. `Audio` exposes text-to-speech and transcription, with task-specific
+models and voice discovery for synthesis. `Embeddings` supports `mistral-embed` and
+`codestral-embed`; custom dimensions and integer output types are limited to Codestral Embed.
+`Files` supports upload, pagination, metadata, download, OCR extraction, search, summaries, surveys,
+and deletion. `Libraries` manages indexed document libraries and queries one or multiple libraries.
+Document indexing is provider-managed and can complete asynchronously.
 
 ## 📓 Document Q&A
 
@@ -449,14 +482,14 @@ Supported document behavior includes:
 * Creating a `sqlite-vec` virtual table when available.
 * Falling back to in-memory cosine similarity when vector-table retrieval is unavailable.
 * Building document-grounded prompts from retrieved excerpts.
-* Routing document prompts through the selected provider's `Chat` wrapper.
+* Routing document prompts through the selected provider's `Chat` provider class.
 
 The document prompt instructs the model to answer from retrieved excerpts and state when the excerpts
 do not contain enough information.
 
 ## 📚 Files
 
-The `Files` mode exposes provider file workflows through the selected provider's `Files` wrapper.
+The `Files` mode exposes provider file workflows through the selected provider's `Files` provider class.
 
 Common workflows include:
 
@@ -467,6 +500,18 @@ Common workflows include:
 * File ID tracking.
 * Provider-compatible temporary file saving.
 * File-backed prompt workflows where supported.
+
+Claude Files use an opaque next-page cursor. Mistral Files use a zero-based page index and page size.
+Claude extraction asks a Claude model to transcribe the visible content; Mistral extraction runs OCR
+and returns Markdown. Mistral document uploads use the OCR file purpose in Boo's Files flow.
+
+## 📚 Mistral Libraries
+
+The Libraries mode is available for Mistral and uses its native indexed-document service. It supports
+library create, list, retrieve, update, and delete; document upload, status listing, retrieval, and
+deletion; and grounded single-library search or multi-library survey. It shows provider references and
+usage when returned. Library indexing and search are handled by Mistral; this mode does not create a
+Boo vector store or expose raw similarity scores.
 
 ## 🏛️ Vector Stores
 
@@ -497,7 +542,7 @@ Supported upload types include:
 ## 📦 File Search Stores
 
 The `File Search Stores` mode supports Gemini file-search store management through the `FileSearch`
-wrapper. The mode is explicitly limited to Gemini and stops with a warning when another provider is
+provider class. The mode is explicitly limited to Gemini and stops with a warning when another provider is
 selected.
 
 Supported workflows include:
@@ -522,7 +567,7 @@ Supported upload types include:
 ## 🧊 Google Cloud Buckets
 
 The `Google Cloud Buckets` mode supports Google Cloud bucket management through the `CloudBuckets`
-wrapper.
+provider class.
 
 Supported workflows include:
 
@@ -531,7 +576,7 @@ Supported workflows include:
 | Create   | Create a new cloud bucket                                          |
 | Retrieve | Retrieve cloud bucket metadata                                     |
 | Delete   | Delete a selected cloud bucket                                     |
-| Upload   | Upload supported files through the available wrapper upload method |
+| Upload   | Upload supported files through the available provider upload method |
 
 ## 📝 Prompt Engineering
 
@@ -604,9 +649,9 @@ Boo uses a provider-aware layered Streamlit architecture:
 | Layer                       | Description                                                                                                                                                                           |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | UI Layer                    | Streamlit sidebar, expanders, tabs, chat messages, uploaders, data editors, audio controls, and charts                                                                                |
-| Provider Layer              | GPT, Gemini, and Grok provider selection and runtime mode filtering                                                                                                                   |
+| Provider Layer              | GPT, Gemini, Grok, Claude, and Mistral provider selection and runtime mode filtering                                                                                                                   |
 | Mode Layer                  | Text, Images, Audio, Embedding, Document Q&A, Files, Vector Stores, File Search Stores, Buckets, Prompt Engineering, Export, and Data Management blocks                               |
-| Wrapper Layer               | Common wrapper names dispatched to provider modules: `Chat`, `Images`, `Embeddings`, `TTS`, `Transcription`, `Translation`, `Files`, `VectorStores`, `FileSearch`, and `CloudBuckets` |
+| Provider Classes             | Provider-specific classes used by the UI: `Chat`, `Images`, `Embeddings`, `OCR`, `Libraries`, `TTS`, `Transcription`, `Translation`, `Files`, `VectorStores`, `FileSearch`, and `CloudBuckets` |
 | Runtime Configuration Layer | API-key/session-state configuration for OpenAI, Gemini, Google, Google Custom Search, Google Maps, Google Cloud, Geoapify, and xAI                                                    |
 | Persistence Layer           | SQLite database under `stores/sqlite`                                                                                                                                                 |
 | Retrieval Layer             | PyMuPDF extraction, `sentence-transformers`, `sqlite-vec`, chunking, and cosine similarity fallback                                                                                   |
@@ -618,7 +663,7 @@ Architecture diagram:
 ┌──────────────────────────────────────────────┐
 │                 Boo Streamlit App            │
 │                                              │
-│  Provider: GPT | Gemini | Grok               │
+│  Provider: GPT | Gemini | Grok | Claude | Mistral │
 │                                              │
 │  Modes: Text | Images | Audio | Embedding    │
 │  Document Q&A | Files | Vector Stores        │
@@ -631,6 +676,7 @@ Architecture diagram:
 │            Provider Dispatch Layer           │
 │                                              │
 │  gpt.py | gemini.py | grok.py                │
+│  claude.py | mistral.py                      │
 │  Chat | Images | Embeddings | TTS            │
 │  Transcription | Translation | Files         │
 │  VectorStores | FileSearch | CloudBuckets    │
@@ -658,14 +704,14 @@ Architecture diagram:
 | Capability           | Description                                                                                             |
 | -------------------- | ------------------------------------------------------------------------------------------------------- |
 | Provider Switching   | Select GPT, Gemini, or Grok from the sidebar                                                            |
-| Mode Filtering       | Shows modes supported by the selected provider and configured wrappers                                  |
+| Mode Filtering       | Shows modes supported by the selected provider and configured provider classs                                  |
 | Text Generation      | Provider-aware chat and prompt response generation                                                      |
 | Google Grounding     | Optional Gemini Google Search grounding in Text mode                                                    |
 | URL Context          | URL inputs can be added to Text mode context                                                            |
 | Vector Retrieval     | GPT vector store IDs and Grok collection IDs can be routed through Text mode                            |
 | System Prompts       | System-instruction text areas with template loading and XML/Markdown conversion                         |
 | JSON Schema Output   | GPT/Grok schema payload construction from response-format controls                                      |
-| Image Generation     | Prompt-to-image generation through provider image wrappers                                              |
+| Image Generation     | Prompt-to-image generation through provider image support                                              |
 | Image Analysis       | Uploaded image analysis using provider vision/image models                                              |
 | Image Editing        | Uploaded image editing with optional masks where supported                                              |
 | Audio Transcription  | Uploaded or recorded audio converted to text                                                            |
@@ -687,9 +733,9 @@ Architecture diagram:
 | File / Folder                                                                             | Description                                                                          |
 | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | [`app.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/app.py)                     | Main Streamlit application                                                           |
-| [`gpt.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/gpt.py)                     | GPT/OpenAI wrapper classes                                                           |
-| [`gemini.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/gemini.py)               | Gemini wrapper classes                                                               |
-| [`grok.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/grok.py)                   | Grok/xAI wrapper classes                                                             |
+| [`gpt.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/gpt.py)                     | GPT/OpenAI provider classes                                                           |
+| [`gemini.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/gemini.py)               | Gemini provider classes                                                               |
+| [`grok.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/grok.py)                   | Grok/xAI provider classes                                                             |
 | [`config.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/config.py)               | Constants, paths, provider maps, model lists, API defaults, UI labels, and help text |
 | [`requirements.txt`](https://github.com/is-leeroy-jenkins/Boo/blob/main/requirements.txt) | Python package requirements                                                          |
 | `stores/sqlite/Data.db`                                                                   | Local SQLite database for prompts, chat history, embeddings, and imported data       |
@@ -819,13 +865,13 @@ Boo exposes the following active runtime parameters across modes:
 
 | Issue                             | Resolution                                                                                                     |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Provider mode is missing          | Confirm the selected provider exposes the required wrapper class and that `config.py` maps the mode correctly. |
+| Provider mode is missing          | Confirm the selected provider exposes the required provider class and that `config.py` maps the mode correctly. |
 | API request fails                 | Confirm the provider API key is present in the sidebar, environment, or `config.py`.                           |
 | GPT file search fails             | Confirm vector store IDs are valid and comma-delimited.                                                        |
 | Gemini grounding is disabled      | Select the Gemini provider; Google grounding is only enabled for Gemini Text mode.                             |
 | Grok retrieval does not run       | Confirm collection IDs or configured collection labels are available for Grok.                                 |
 | Image generation fails            | Confirm the selected provider supports the selected image workflow and model.                                  |
-| Audio task fails                  | Confirm the selected provider exposes `TTS`, `Transcription`, or `Translation` wrappers for the selected task. |
+| Audio task fails                  | Confirm the selected provider exposes `TTS`, `Transcription`, or `Translation` provider classs for the selected task. |
 | Document Q&A returns weak answers | Confirm documents are loaded, extractable text exists, and document chunks are being retrieved.                |
 | sqlite-vec unavailable            | Let the app fall back to cosine similarity or install/configure `sqlite-vec`.                                  |
 | PDF extraction fails              | Confirm PyMuPDF is installed and the file is a valid PDF.                                                      |

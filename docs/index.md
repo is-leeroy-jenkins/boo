@@ -24,9 +24,11 @@ The current documentation set covers:
 | [Getting Started](getting-started.md) | Local setup, dependency installation, runtime configuration, and MkDocs commands. |
 | [Architecture](architecture.md)       | Application structure, provider routing, module responsibilities, and data flow.  |
 | [Application API](app.md)             | Streamlit shell documentation and import-safety notes for `app.py`.               |
-| [GPT API](gpt.md)                     | OpenAI GPT provider wrapper reference.                                            |
-| [Gemini API](gemini.md)               | Google Gemini provider wrapper reference.                                         |
-| [Grok API](grok.md)                   | xAI Grok provider wrapper reference.                                              |
+| [GPT API](gpt.md)                     | OpenAI GPT provider module reference.                                            |
+| [Gemini API](gemini.md)               | Google Gemini provider module reference.                                         |
+| [Grok API](grok.md)                   | xAI Grok provider module reference.                                              |
+| [Claude API](claude.md)               | Anthropic Claude text, image analysis, and Files reference.                      |
+| [Mistral API](mistral.md)             | Mistral text, images, audio, embeddings, Files/OCR, and Libraries reference.     |
 
 ## Core Capabilities
 
@@ -41,11 +43,12 @@ Boo provides a common interface for the following workflows:
 - embeddings and vector-store workflows;
 - file upload, file retrieval, and file-based assistant operations;
 - local data utility workflows used during development and testing.
+- provider-native file and library workflows where exposed by the selected provider.
 
 ## Provider Model
 
-Boo uses provider wrapper modules to isolate provider-specific API syntax from the Streamlit user
-interface. This keeps the application shell easier to maintain because the UI can call stable wrapper
+Boo uses provider modules to isolate provider-specific API syntax from the Streamlit user
+interface. This keeps the application shell easier to maintain because the UI can call stable provider module
 methods rather than directly embedding provider SDK logic in the page rendering code.
 
 The primary provider modules are:
@@ -54,9 +57,9 @@ The primary provider modules are:
 | --- | --- | --- |
 | `gpt.py` | OpenAI | Text, images, audio, embeddings, files, vector stores, and assistant workflows. |
 | `gemini.py` | Google Gemini | Text, multimodal generation, files, and Gemini-specific grounded workflows. |
-| `grok.py` | xAI Grok | Text, image-capable workflows, embeddings where supported, files, and vector stores. |
-| `claude.py` | Anthropic Claude | Text, image analysis, document Q&A and Files. |
-| `mistral.py` | Mistral | Text, images, audio, embeddings, Files/OCR and Libraries. |
+| `grok.py` | xAI Grok | Text, image, files, and xAI collections. |
+| `claude.py` | Anthropic Claude | Text, image analysis, document Q&A, and Files. |
+| `mistral.py` | Mistral | Text, images, audio, embeddings, document Q&A, Files/OCR, and Libraries. |
 | `app.py` | Streamlit | Page layout, session state, provider selection, workflow routing, and display logic. |
 
 ## Documentation Generation
@@ -82,6 +85,8 @@ Read the documentation in this order when onboarding to the project:
 4. [GPT API](gpt.md)
 5. [Gemini API](gemini.md)
 6. [Grok API](grok.md)
+7. [Claude API](claude.md)
+8. [Mistral API](mistral.md)
 
 This order starts with operational setup, then explains the design, and finally moves into the
 source-level API reference.

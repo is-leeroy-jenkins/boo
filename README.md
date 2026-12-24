@@ -28,6 +28,10 @@ Boo is designed for federal data analysis, budget execution support, document re
 retrieval, prompt management, multimodal artificial intelligence experimentation, and controlled
 local analytical data operations.
 
+## Documentation
+
+The Boo documentation site is published with MkDocs Material and GitHub Pages.
+
 [![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-0078FC?style=for-the-badge&logo=github)](https://is-leeroy-jenkins.github.io/boo/)
 
 ## 🎥 Demo
@@ -36,38 +40,7 @@ local analytical data operations.
 
 ___
 
-## ☁️ Cloud
 
-<table>
-<tr>
-
-<!-- STREAMLIT -->
-<td align="center">
-<img width="190" height="1" alt=""><br>
-<a href="https://boo-boo.streamlit.app/">
-<img src="https://img.shields.io/badge/Streamlit-App-FF4B4B?logo=streamlit&logoColor=white" alt="Streamlit App">
-</a>
-</td>
-
-
-
-<!-- DATABRICKS -->
-<td align="center">
-<img width="190" height="1" alt=""><br>
-<a href="https://dbc-a0c21f80-7bb3.cloud.databricks.com/browse/folders/3169291152438882?o=7474645703081351">
-<img src="https://img.shields.io/badge/Databricks%20Repo-Boo--Py-FF3621?logo=databricks&logoColor=white" alt="Databricks Notebook">
-</a>
-</td>
-
-<!-- PALANTIR -->
-<td align="center">
-<img width="190" height="1" alt=""><br>
-<a href="https://leeroy.usw-16.palantirfoundry.com/shares/links/gceph2iwp52x4">
-<img src="https://img.shields.io/badge/Palantir%20Foundry-Repo-101113?logo=palantir&logoColor=white" alt="Palantir Repo">
-</a>
-</td>
-</tr>
-</table>
 
 ## 🧠 LLM
 
@@ -207,29 +180,18 @@ still require a valid key, model access, and provider account permissions.
 ## 🔑 API Key Setup
 
 Boo loads provider API keys from environment-backed `config.py` constants. Set credentials before starting the application; provider operations require the matching key and account access.
-
-| Key / Setting             | Used For                                      |
-| ------------------------- | --------------------------------------------- |
-| `OPENAI_API_KEY`          | GPT/OpenAI API access                         |
-| `ANTHROPIC_API_KEY`       | Claude API access                            |
-| `MISTRAL_API_KEY`         | Mistral API access                           |
-| `GEMINI_API_KEY`          | Gemini API access                             |
-| `GOOGLE_API_KEY`          | Google API access and Gemini-related services |
-| `GOOGLE_CSE_ID`           | Google Custom Search integration              |
-| `GOOGLEMAPS_API_KEY`      | Google Maps-related workflows                 |
-| `GEOCODING_API_KEY`       | Geocoding workflows where configured          |
-| `GEOAPIFY_API_KEY`        | Geoapify workflows where configured           |
-| `GOOGLE_CLOUD_PROJECT_ID` | Google Cloud project routing                  |
-| `GOOGLE_CLOUD_LOCATION`   | Google Cloud regional configuration           |
-| `XAI_API_KEY`             | xAI Grok API access                           |
-
-Helpful setup references:
-
-* [OpenAI API Key](https://github.com/is-leeroy-jenkins/Buddy/blob/main/resources/setup/openai.md)
-* [Grok API Key](https://github.com/is-leeroy-jenkins/Buddy/blob/main/resources/setup/xai.md)
-* [Gemini API Key](https://github.com/is-leeroy-jenkins/Buddy/blob/main/resources/setup/gemini.md)
-* Anthropic: set `ANTHROPIC_API_KEY`
-* Mistral: set `MISTRAL_API_KEY`
+| Name | Description | Hyperlink | API Key |
+|------|----------|---------|-----------|
+| Google Geolocation | Estimates a device's geographic location using nearby Wi-Fi access points and cellular network information. It is part of the Google Maps Platform and is useful when GPS data is unavailable or insufficient. Requests are authenticated through a Google Cloud API key. | [Google Geolocation API](https://developers.google.com/maps/documentation/geolocation/overview) | `GOOGLE_MAPS_API_KEY` |
+| Google Maps | Provides Google Maps Platform capabilities for maps, directions, places, and map-related URLs and services. It can be used to build location-aware applications and launch Google Maps experiences from structured parameters. Access to billable Maps Platform services is managed through a Google Cloud project and API key. | [Google Maps API](https://developers.google.com/maps/documentation/urls/get-started) | `GOOGLE_MAPS_API_KEY` |
+| Google Weather | Provides weather information through Google Maps Platform weather services. It can be used to retrieve current conditions and forecast-related data for supported locations. Access is controlled through a Google Cloud project with the appropriate API enabled and an API key. | [Google Weather API](https://developers.google.com/maps/documentation/weather/get-api-key) | `GOOGLE_MAPS_API_KEY` |
+| Google Geocoding | Converts street addresses and place descriptions into geographic coordinates and can also perform reverse geocoding. It is commonly used to standardize locations for mapping, routing, and spatial analysis workflows. Access is managed through Google Maps Platform using a Google Cloud API key. | [Google Geocoding API](https://developers.google.com/maps/documentation/geocoding/guides-v3/get-api-key) | `GOOGLE_MAPS_API_KEY` |
+| Gemini AI | Provides access to Google's Gemini generative AI models for text, multimodal, and related AI workloads. It supports application development through the Gemini API and Google AI Studio tooling. Authentication is typically performed with a Gemini API key created in Google AI Studio. | [Gemini AI API](https://aistudio.google.com/api-keys?) | `GEMINI_API_KEY` |
+| Google Custom Search Engine | Provides programmable search capabilities for querying a configured Google Programmable Search Engine. It can return web or image search results in JSON for integration into applications. API requests use a Google Cloud API key together with a Programmable Search Engine identifier. | [Google Custom Search Engine API](https://developers.google.com/custom-search/v1/introduction) | `GOOGLE_API_KEY` |
+| Grok XAI | Provides programmatic access to xAI's Grok models and related AI services. It can be used for text generation, reasoning, tool use, and other supported xAI model capabilities. Authentication uses an API key created in the xAI account console. | [Xai API](https://accounts.x.ai/account) | `XAI_API_KEY` |
+| Claude AI | Provides programmatic access to Anthropic's Claude models for text generation, reasoning, tool use, and multimodal workflows. It is designed for integrating Claude into applications and automated systems. Authentication uses an Anthropic API key created through the Claude developer platform. | [Claude AI API](https://platform.claude.com/docs/en/api/admin/api_keys) | `ANTHROPIC_API_KEY` |
+| Mistral AI | Provides programmatic access to Mistral AI language and multimodal models. It supports chat completion, embeddings, agents, and other model-serving capabilities exposed by the Mistral platform. Authentication uses a Mistral API key created in the Mistral console. | [Mistral AI API](https://v2.auth.mistral.ai/login?flow=93cd89ac-fb49-4ed7-ac7d-4357537c9ffc) | `MISTRAL_API_KEY` |
+| OpenAI API | Provides access to OpenAI's ChatGPT API and models | [OpenAI API](https://platform.openai.com/api-keys) | `ChatGPT` |
 
 ## 📦 Installation
 
@@ -308,19 +270,6 @@ setx ANTHROPIC_API_KEY "your-anthropic-api-key"
 setx MISTRAL_API_KEY "your-mistral-api-key"
 ```
 
-Important `config.py` objects include:
-
-| Configuration Object                        | Purpose                                               |
-| ------------------------------------------- | ----------------------------------------------------- |
-| `PROVIDERS`                                 | Provider names and backing module labels              |
-| `GPT_MODES` / `GEMINI_MODES` / `GROK_MODES` | Provider-specific mode lists                          |
-| `MODE_CLASS_MAP` / `PROVIDER_CLASS_MAP`     | Mode-to-provider-class routing                               |
-| `CLASS_MODE_MAP`                            | Provider-to-mode routing before runtime filtering     |
-| `LOGO_MAP`                                  | Provider logo mapping for the sidebar                 |
-| `DB_PATH`                                   | SQLite database path                                  |
-| `BLUE_DIVIDER`                              | Shared divider markup                                 |
-| `XML_BLOCK_PATTERN`                         | XML-like delimiter pattern used for prompt conversion |
-
 ## 🚀 Running the Streamlit Application
 
 From the project root:
@@ -335,30 +284,6 @@ Once running, the application is available at:
 http://localhost:8501
 ```
 
-## 🧠 Provider Dispatch
-
-Boo uses common provider class names and provider-specific modules to keep the UI stable while switching
-between GPT, Gemini, Grok, Claude, and Mistral.
-
-| Dispatch Function            | Provider Class |
-| ---------------------------- | ---------------- |
-| `get_chat_module()`          | `Chat`           |
-| `get_images_module()`        | `Images`         |
-| `get_embeddings_module()`    | `Embeddings`     |
-| `get_tts_module()`           | `TTS`            |
-| `get_transcription_module()` | `Transcription`  |
-| `get_translation_module()`   | `Translation`    |
-| `get_files_module()`         | `Files`          |
-| `get_vectorstores_module()`  | `VectorStores`   |
-| `get_file_search_module()`   | `FileSearch`     |
-| `get_provider_instance("Libraries")` | Mistral `Libraries` |
-| `get_cloud_buckets_module()` | `CloudBuckets`   |
-
-The sidebar filters modes to the selected provider's configured capabilities. Claude exposes Text,
-Images (analysis), Document Q&A, and Files. Mistral exposes Text, Images (generation and analysis),
-Audio (speech and transcription), Embeddings, Document Q&A, Files, and Libraries. Image editing
-is not available for either provider in the current UI. The provider matrix below describes these
-differences explicitly.
 
 ## 💬 Text Generation
 
@@ -728,19 +653,6 @@ Architecture diagram:
 | Data Management      | SQLite import, browse, CRUD, profile, filter, aggregate, visualize, administer, and SQL query workflows |
 | Token Usage          | Last-call and accumulated token usage tracking where response metadata is available                     |
 
-## 📁 File Organization
-
-| File / Folder                                                                             | Description                                                                          |
-| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| [`app.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/app.py)                     | Main Streamlit application                                                           |
-| [`gpt.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/gpt.py)                     | GPT/OpenAI provider classes                                                           |
-| [`gemini.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/gemini.py)               | Gemini provider classes                                                               |
-| [`grok.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/grok.py)                   | Grok/xAI provider classes                                                             |
-| [`config.py`](https://github.com/is-leeroy-jenkins/Boo/blob/main/config.py)               | Constants, paths, provider maps, model lists, API defaults, UI labels, and help text |
-| [`requirements.txt`](https://github.com/is-leeroy-jenkins/Boo/blob/main/requirements.txt) | Python package requirements                                                          |
-| `stores/sqlite/Data.db`                                                                   | Local SQLite database for prompts, chat history, embeddings, and imported data       |
-| `resources/images`                                                                        | Project images, logos, and README assets                                             |
-| `resources/setup`                                                                         | API key and setup documentation                                                      |
 
 ## 🧪 Example Usage
 
@@ -878,11 +790,7 @@ Boo exposes the following active runtime parameters across modes:
 | SQL query blocked                 | Use a read-only `SELECT`, `WITH`, `EXPLAIN`, or safe `PRAGMA` query.                                           |
 | DataFrame rendering fails         | The app includes a display-safe fallback renderer for problematic SQLite/PyArrow values.                       |
 
-## Documentation
 
-The Boo documentation site is published with MkDocs Material and GitHub Pages.
-
-[Boo Documentation](https://is-leeroy-jenkins.github.io/Boo/)
 
 ## 🚀 Application Badges
 

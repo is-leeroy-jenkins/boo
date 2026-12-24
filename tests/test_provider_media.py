@@ -691,14 +691,21 @@ def ui( ) -> dict:
 		'run_image_analysis', 'audio_has_method', 'get_audio_task_options',
 		'get_audio_task_instance', 'get_audio_options', 'get_audio_voice_options',
 		'get_audio_format_options', 'run_audio_transcription', 'run_audio_tts',
-		'normalize_audio_text_result', 'normalize_audio_bytes_result', 'update_audio_usage' }
+		'normalize_audio_text_result', 'normalize_audio_bytes_result', 'update_audio_usage',
+		'call_embeddings_create', 'normalize_embedding_vectors', 'extract_embedding_usage', 'load_embedding_file',
+		'refresh_files_table', 'normalize_files_list', 'upload_provider_file', 'retrieve_provider_file',
+		'extract_provider_file', 'ask_provider_file', 'delete_provider_file', 'list_provider_libraries',
+		'list_library_documents', 'upload_library_document', 'query_provider_libraries' }
 	path = Path( __file__ ).resolve( ).parents[ 1 ] / 'app.py'
 	tree = ast.parse( path.read_text( encoding='utf-8' ) )
 	functions = [ node for node in ast.walk( tree )
 		if isinstance( node, ast.FunctionDef ) and node.name in names ]
 	assert { node.name for node in functions } == names
 	assert len( functions ) == len( names )
-	namespace = { 'st': SimpleNamespace( session_state={ }, empty=Mock( ) ), 'cfg': cfg,
+	import tempfile
+	session_state = { }
+	namespace = { 'st': SimpleNamespace( session_state=session_state, empty=Mock( ) ), 'cfg': cfg,
+		'state': session_state, 'Path': Path, 'tempfile': tempfile,
 		'claude': claude, 'mistral': mistral, 'gpt': None, 'gemini': None, 'grok': None,
 		'json': json, 'Error': Error, 'Logger': claude.Logger,
 		'update_token_counters': Mock( ), 'build_document_user_input': Mock( return_value='Retrieved document: body' ) }
@@ -713,17 +720,22 @@ def test_ui_provider_modes_and_state( ui: dict ) -> None:
 	for provider in ( 'GPT', 'Gemini', 'Grok' ):
 		assert ui[ 'get_supported_provider_modes' ]( provider ) == ui[ 'normalize_mode_list' ]( ui[ 'get_raw_provider_modes' ]( provider ) )
 	for provider in ( 'Claude', 'Mistral' ):
-		expected = [ mode for mode in cfg.CLASS_MODE_MAP[ provider ] if mode not in cfg.PROVIDER_PENDING_MODES[ provider ] ]
+		expected = cfg.CLASS_MODE_MAP[ provider ]
 		assert ui[ 'get_supported_provider_modes' ]( provider ) == expected
+	assert not cfg.PROVIDER_PENDING_MODES
+	assert ui[ 'provider_supports_mode' ]( 'Claude', 'Files' )
+	assert ui[ 'provider_supports_mode' ]( 'Mistral', 'Embeddings' )
+	assert ui[ 'provider_supports_mode' ]( 'Mistral', 'Libraries' )
 	assert not ui[ 'provider_supports_mode' ]( 'Claude', 'Audio' )
 	assert ui[ 'provider_supports_mode' ]( 'Mistral', 'Audio' )
 	state = ui[ 'st' ].session_state
 	state.update( { 'provider': 'Claude', 'active_provider': 'GPT', 'provider_state': { },
 		'text_messages': [ 'old' ], 'text_previous_response_id': 'gpt-id',
-		'docqna_top_k': 60, 'docqna_active_docs': [ 'local' ] } )
+		'docqna_top_k': 60, 'docqna_active_docs': [ 'local' ], 'files_content': b'old', 'embedding_vectors': [ [ 1 ] ] } )
 	ui[ 'switch_provider' ]( )
 	assert 'text_messages' not in state and 'text_previous_response_id' not in state
 	assert 'docqna_top_k' not in state and state[ 'docqna_active_docs' ] == [ 'local' ]
+	assert 'files_content' not in state and 'embedding_vectors' not in state
 	state[ 'text_messages' ] = [ 'claude' ]
 	state[ 'provider' ] = 'GPT'
 	ui[ 'switch_provider' ]( )
@@ -810,3 +822,113 @@ def test_ui_mistral_audio( ui: dict, transport: tuple, tmp_path: Path ) -> None:
 	assert ui[ 'run_audio_transcription' ]( str( path ) ) == 'hello'
 	assert state[ 'audio_last_result' ][ 'language' ] == 'en'
 	ui[ 'st' ].empty.return_value.markdown.assert_called_with( 'hello' )
+
+
+def test_ui_mistral_embeddings( ui: dict, transport: tuple ) -> None:
+	"""Preserve ordered vectors and omit dimensions for fixed-width models."""
+	_, client, calls, replies = transport
+	wrapper = mistral.Embeddings( )
+	wrapper.client = client
+	ui.update( { 'provider_name': 'Mistral', 'embedding': wrapper } )
+	state = ui[ 'st' ].session_state
+	state.update( { 'embedding_model': 'codestral-embed', 'embedding_dimensions': 1, 'embedding_dtype': 'int8' } )
+	item = { 'index': 0, 'object': 'embedding', 'embedding': [ 1 ] }
+	result = { 'id': '1', 'object': 'list', 'model': 'test', 'usage': { 'prompt_tokens': 2 }, 'data': [ item ] }
+	replies.extend( [ dict( result, data=[ dict( item, index=1 ), item ] ), result ] )
+	vectors = ui[ 'call_embeddings_create' ]( [ 'one', 'two' ] )
+	assert ui[ 'normalize_embedding_vectors' ]( vectors ) == [ [ 1.0 ], [ 1.0 ] ]
+	assert ui[ 'extract_embedding_usage' ]( vectors )[ 'prompt_tokens' ] == 2
+	request = json.loads( calls[ 0 ].content )
+	assert request[ 'output_dtype' ] == 'int8' and request[ 'output_dimension' ] == 1
+	state[ 'embedding_model' ] = 'mistral-embed'
+	assert ui[ 'call_embeddings_create' ]( [ 'one' ] ) == [ 1 ]
+	request = json.loads( calls[ 1 ].content )
+	assert request[ 'output_dtype' ] == 'float' and 'output_dimension' not in request
+
+
+@pytest.mark.parametrize( 'provider,module', [ ( 'Claude', claude ), ( 'Mistral', mistral ) ] )
+def test_ui_native_files( ui: dict, transport: tuple, provider: str, module: object ) -> None:
+	"""Use the provider's upload, cursor/page, retrieval, Q&A and deletion contracts."""
+	from types import SimpleNamespace
+	anthropic, client, calls, replies = transport
+	wrapper = module.Files( )
+	wrapper.client = anthropic if provider == 'Claude' else client
+	ui.update( { 'provider_name': provider, 'files': wrapper } )
+	state = ui[ 'st' ].session_state
+	state.update( { 'files_model': 'test', 'files_max_tokens': 1024, 'files_limit': 8,
+		'files_pagination_token': 'cursor', 'files_list_page': 2, 'files_system_instructions': 'brief' } )
+	record = CLAUDE_FILE if provider == 'Claude' else MISTRAL_FILE
+	page = { 'data': [ record ], 'object': 'list' }
+	if provider == 'Claude':
+		page.update( { 'has_more': True, 'last_id': 'file_1' } )
+	replies.extend( [ record, page, record, record ] )
+	if provider == 'Mistral':
+		replies.append( { 'url': 'https://example.org/document.pdf' } )
+	replies.append( CLAUDE_MESSAGE if provider == 'Claude' else MISTRAL_MESSAGE )
+	replies.append( { 'id': 'file_1', 'type': 'file_deleted' } if provider == 'Claude' else
+		{ 'id': 'file_1', 'object': 'file', 'deleted': True } )
+	assert ui[ 'upload_provider_file' ]( SimpleNamespace( name='source.pdf', getvalue=lambda: b'pdf' ) )[ 'id' ] == 'file_1'
+	assert b'source.pdf' in calls[ 0 ].content
+	assert ui[ 'refresh_files_table' ]( )[ 0 ][ 'id' ] == 'file_1'
+	if provider == 'Claude':
+		assert calls[ 1 ].url.params[ 'page' ] == 'cursor'
+		assert state[ 'files_next_page' ] == 'file_1'
+	else:
+		assert calls[ 1 ].url.params[ 'page' ] == '2'
+	assert ui[ 'retrieve_provider_file' ]( 'file_1' )[ 'filename' ] == 'source.pdf'
+	assert ui[ 'ask_provider_file' ]( 'file_1', 'question' ) == 'answer'
+	assert ui[ 'delete_provider_file' ]( 'file_1' )[ 'id' ] == 'file_1'
+
+
+def test_ui_library_routes( ui: dict, transport: tuple ) -> None:
+	"""Route library paging, indexing and multi-library queries through the SDK."""
+	from types import SimpleNamespace
+	_, client, calls, replies = transport
+	wrapper = mistral.Libraries( )
+	wrapper.client = client
+	ui[ 'libraries' ] = wrapper
+	state = ui[ 'st' ].session_state
+	state.update( { 'libraries_page_token': 'cursor', 'libraries_page_size': 10,
+		'libraries_documents_page': 2, 'libraries_model': 'test', 'libraries_max_tokens': 512,
+		'libraries_system_instructions': 'brief' } )
+	date = '2026-01-01T00:00:00Z'
+	library = { 'id': 'lib', 'name': 'library', 'created_at': date, 'updated_at': date,
+		'owner_id': None, 'owner_type': 'user', 'total_size': 0, 'nb_documents': 0, 'chunk_size': None }
+	document = { 'id': 'doc', 'library_id': 'lib', 'hash': None, 'mime_type': None, 'extension': None,
+		'size': 3, 'name': 'test.pdf', 'created_at': date, 'process_status': 'done', 'processing_status': 'done',
+		'uploaded_by_id': None, 'uploaded_by_type': 'user', 'tokens_processing_total': 2 }
+	page = { 'has_more': False, 'total_items': 1, 'total_pages': 1, 'current_page': 2, 'page_size': 10 }
+	message = { 'type': 'message.output', 'object': 'entry', 'role': 'assistant', 'id': 'entry_1',
+		'content': [ { 'type': 'text', 'text': 'answer' }, { 'type': 'tool_reference', 'tool': 'document_library', 'title': 'source.pdf' } ] }
+	replies.extend( [ { 'data': [ library ], 'next_page_token': 'next' }, document,
+		{ 'data': [ document ], 'pagination': page }, { 'object': 'conversation.response',
+		'conversation_id': '1', 'usage': { 'total_tokens': 3 }, 'outputs': [ message ] } ] )
+	assert ui[ 'list_provider_libraries' ]( )[ 0 ][ 'id' ] == 'lib'
+	assert state[ 'libraries_next_page' ] == 'next'
+	assert ui[ 'upload_library_document' ]( 'lib', SimpleNamespace( name='test.pdf', getvalue=lambda: b'pdf' ) )[ 'id' ] == 'doc'
+	assert b'test.pdf' in calls[ 1 ].content
+	assert ui[ 'list_library_documents' ]( 'lib' )[ 0 ][ 'id' ] == 'doc'
+	assert calls[ 2 ].url.params[ 'page' ] == '2'
+	assert ui[ 'query_provider_libraries' ]( [ 'lib', 'lib2' ], 'question' ) == 'answer'
+	assert 'lib2' in calls[ -1 ].content.decode( )
+	assert state[ 'libraries_sources' ][ 0 ][ 'title' ] == 'source.pdf'
+	assert state[ 'libraries_usage' ][ 'total_tokens' ] == 3
+
+
+@pytest.mark.parametrize( 'provider,module', [ ( 'Claude', claude ), ( 'Mistral', mistral ) ] )
+def test_ui_native_extraction( ui: dict, transport: tuple, provider: str, module: object ) -> None:
+	"""Distinguish Claude transcription from Mistral OCR model selection."""
+	anthropic, client, calls, replies = transport
+	wrapper = module.Files( )
+	wrapper.client = anthropic if provider == 'Claude' else client
+	ui.update( { 'provider_name': provider, 'files': wrapper } )
+	ui[ 'state' ].update( { 'files_model': 'test', 'files_max_tokens': 512, 'files_ocr_model': 'ocr-test' } )
+	if provider == 'Claude':
+		replies.extend( [ CLAUDE_FILE, CLAUDE_MESSAGE ] )
+		assert ui[ 'extract_provider_file' ]( 'file_1' ) == 'answer'
+		assert json.loads( calls[ -1 ].content )[ 'max_tokens' ] == 512
+	else:
+		page = { 'index': 0, 'markdown': 'body', 'images': [ ], 'dimensions': None }
+		replies.append( { 'model': 'ocr-test', 'pages': [ page ], 'usage_info': { 'pages_processed': 1 } } )
+		assert ui[ 'extract_provider_file' ]( 'file_1' ) == 'body'
+		assert json.loads( calls[ -1 ].content )[ 'model' ] == 'ocr-test'

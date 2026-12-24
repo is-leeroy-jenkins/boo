@@ -78,6 +78,8 @@ Common provider configuration values include:
 | Google Gemini | `GEMINI_API_KEY` | Enables Gemini text, multimodal, file, and grounded generation workflows. |
 | Google APIs | `GOOGLE_API_KEY` | Supports related Google API workflows where configured. |
 | xAI Grok | `XAI_API_KEY` | Enables Grok text, image-capable, and native xAI SDK workflows. |
+| Anthropic Claude | `ANTHROPIC_API_KEY` | Text, image analysis, document Q&A and Files. |
+| Mistral | `MISTRAL_API_KEY` | Text, images, audio, embeddings, Files/OCR and Libraries. |
 | xAI Management | `XAI_MANAGEMENT_KEY` | Enables management operations where the Grok wrapper requires a separate management credential. |
 
 For local development, API keys may be set in PowerShell before launching the application:
@@ -86,6 +88,8 @@ For local development, API keys may be set in PowerShell before launching the ap
 $env:OPENAI_API_KEY = "your-openai-api-key"
 $env:GEMINI_API_KEY = "your-gemini-api-key"
 $env:XAI_API_KEY = "your-xai-api-key"
+$env:ANTHROPIC_API_KEY = "your-anthropic-api-key"
+$env:MISTRAL_API_KEY = "your-mistral-api-key"
 $env:XAI_MANAGEMENT_KEY = "your-xai-management-key"
 ```
 
@@ -248,7 +252,7 @@ Also confirm that the documented module names match the actual source filenames.
 ::: grok
 ```
 
-These directives expect `gpt.py`, `gemini.py`, and `grok.py` to be importable from the repository
+These directives expect `gpt.py`, `gemini.py`, `grok.py`, `claude.py`, and `mistral.py` to be importable from the repository
 root or from a configured package path.
 
 ### The `app.py` API page fails during build

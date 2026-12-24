@@ -57,7 +57,9 @@ def test_generation( provider ):
 	assert body[ 'messages' ][ -1 ][ 'content' ] == 'next'
 	assert body[ 'tools' ]
 	assert chat.get_tool_calls( )[ 0 ][ 'id' ] == 'x'
-	assert chat.get_usage( )
+	assert chat.get_usage( )[ 'prompt_tokens' ] == 4
+	assert chat.get_usage( )[ 'completion_tokens' ] == 2
+	assert chat.response[ 'usage' ][ 'total_tokens' ] == 6
 	if module is claude:
 		assert body[ 'system' ] == 'system'
 		assert body[ 'output_config' ][ 'format' ][ 'schema' ] == schema
@@ -99,13 +101,18 @@ def test_stream( provider ):
 		event = { 'id': '1', 'model': 'test', 'created': 1, 'object': 'chat.completion.chunk',
 			'choices': [ { 'index': 0, 'delta': { 'content': 'ok' }, 'finish_reason': 'stop' } ],
 			'usage': { 'prompt_tokens': 2, 'completion_tokens': 1, 'total_tokens': 3 } }
-		replies.append( 'data: ' + json.dumps( event ) + '\n\ndata: [DONE]\n\n' )
+		final_event = { 'id': '1', 'model': 'test', 'created': 1, 'object': 'chat.completion.chunk',
+			'choices': [ ] }
+		replies.append( 'data: ' + json.dumps( event ) + '\n\ndata: ' + json.dumps( final_event ) +
+			'\n\ndata: [DONE]\n\n' )
 	assert list( chat.generate_text_stream( 'hello', 'test', reasoning='high', stop_sequences=[ '\n\n' ] ) ) == [ 'ok' ]
 	assert calls[ 0 ][ 1 ][ 'stop_sequences' if module is claude else 'stop' ] == [ '\n\n' ]
 	assert len( calls ) == 1
 	assert calls[ 0 ][ 0 ].endswith( '/messages' if module is claude else '/chat/completions' )
 	assert chat.get_output_text( ) == 'ok'
-	assert chat.get_usage( )
+	assert chat.get_usage( )[ 'prompt_tokens' ] == 2
+	assert chat.get_usage( )[ 'completion_tokens' ] == 1
+	assert chat.response[ 'usage' ][ 'total_tokens' ] == 3
 
 def test_local_model_options( provider: tuple ) -> None:
 	"""Check model choices offline.
@@ -144,6 +151,36 @@ def test_invalid_reasoning_option( provider: tuple ) -> None:
 	with pytest.raises( Error, match='Unsupported reasoning option' ):
 		chat.generate_text( 'question', 'custom-id', reasoning='invalid' )
 	assert not calls
+
+def test_model_reasoning_options( provider: tuple ) -> None:
+	"""Verify model-specific reasoning and usable tool selections.
+
+	Purpose:
+		Reject unsupported settings before an API call and preserve the existing text mode.
+
+	Args:
+		provider (tuple): Offline wrapper, recorded requests and response fixtures.
+
+	Returns:
+		None.
+	"""
+	module, chat, calls, _ = provider
+	if module is claude:
+		assert 'none' not in chat.get_reasoning_options( 'claude-sonnet-5-6' )
+		assert 'none' not in chat.get_reasoning_options( 'claude-opus-5-6' )
+		assert 'none' in chat.get_reasoning_options( 'claude-haiku-5-5' )
+		assert chat.tool_options == [ 'web_search', 'web_fetch', 'code_execution' ]
+		assert chat.choice_options == [ 'auto', 'none' ]
+		with pytest.raises( Error, match='Unsupported reasoning option' ):
+			chat.generate_text( 'question', 'claude-sonnet-5-6', reasoning='none' )
+	else:
+		assert chat.get_reasoning_options( 'mistral-large-latest' ) == [ 'low', 'medium', 'high' ]
+		assert chat.get_reasoning_options( 'mistral-small-latest' ) == [ 'none', 'high' ]
+		assert chat.tool_options == [ 'web_search', 'code_interpreter' ]
+		with pytest.raises( Error, match='Unsupported reasoning option' ):
+			chat.generate_text( 'question', 'mistral-large-latest', reasoning='none' )
+	assert not calls
+
 
 def test_missing_credentials( provider ):
 	"""Allow construction without credentials and fail at the provider boundary."""
@@ -195,10 +232,9 @@ def test_reasoning( provider ):
 	assert calls[ 0 ][ 0 ].endswith( '/messages' if module is claude else '/chat/completions' )
 
 @pytest.mark.parametrize( 'wrapper', [
-	claude.Claude, claude.Chat, claude.Images, claude.Files, claude.DocumentQnA,
+	claude.Claude, claude.Chat, claude.Images, claude.Files,
 	mistral.Mistral, mistral.Chat, mistral.Images, mistral.Embeddings,
 	mistral.TTS, mistral.Transcription, mistral.Files, mistral.OCR, mistral.Libraries,
-	mistral.DocumentQnA,
 ] )
 def test_provider_initialization( wrapper: type, monkeypatch: pytest.MonkeyPatch ) -> None:
 	"""Verify SDK binding without sending provider requests.

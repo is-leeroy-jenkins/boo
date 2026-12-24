@@ -329,6 +329,15 @@ GEMINI_ANALYSIS = [ 'gemini-2.5-flash-image', 'gemini-2.5-flash-lite',
 GEMINI_EDITING = [ 'gemini-2.5-flash-image', 'gemini-2.5-flash-lite',
 	'gemini-3.1-flash-image-preview' ]
 
+
+# ---------------- MISTRAL CONFIG ------------------
+
+MISTRAL_LOGO = r'resources/images/mistral.png'
+
+# ---------------- CLAUDE CONFIG ------------------
+
+CLAUDE_LOGO = r'resources/images/claude.png'
+
 # ----------------- MAPS ---------------------------
 
 PROVIDER_CLASS_MAP = { 'GPT': { 'Chat': 'Chat', 'Text': 'Chat', 'Images': 'Images',

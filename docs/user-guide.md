@@ -61,6 +61,8 @@ Boo commonly supports these provider wrappers:
 | GPT | `gpt.py` | Text, images, audio, embeddings, files, vector stores. |
 | Gemini | `gemini.py` | Text, image, file, and grounded generation workflows. |
 | Grok | `grok.py` | Text, image, embeddings, files, and vector-store workflows. |
+| Claude | `claude.py` | Text, image analysis, document Q&A and Files. |
+| Mistral | `mistral.py` | Text, images, audio, embeddings, document Q&A, Files/OCR and Libraries. |
 
 A provider may appear in the interface even if its API key is not configured. If a selected workflow
 requires a missing key, the application should display an actionable message explaining which key is
@@ -327,3 +329,39 @@ When reporting an issue, include:
 - whether `mkdocs build` or `streamlit run app.py` fails.
 
 Do not include API keys, secrets, private tokens, or sensitive uploaded content in issue reports.
+
+
+## Claude and Mistral provider workflows
+
+Configure the respective environment key before starting the application.
+
+### Mistral Embeddings
+
+Select **Embeddings**, choose `mistral-embed` or `codestral-embed`, set the chunk size
+and overlap, and enter or upload text. Numeric vectors are displayed alongside their
+source chunks and usage. Codestral supports custom dimensions (up to 3072) and float,
+int8 or uint8 output data types. Zero dimensions use the provider default.
+
+### Claude and Mistral Files
+
+Use **Upload**, **List**, **Retrieve**, **Extract**, **Ask** and **Delete**.
+Claude uses an opaque next-page cursor; Mistral uses a zero-based page. Select the
+file and model before asking questions. Ask, Summarize and Survey use the selected
+file or selected file list. Mistral uploads for document workflows use purpose
+`ocr`; select the OCR model to extract Markdown. Claude extraction is a
+model-generated transcription limited by output tokens, not an original download.
+Only provider-downloadable Claude artifacts can be downloaded.
+
+### Mistral Libraries
+
+1. Select Mistral and **Libraries**. Create a library or list existing libraries using
+   the page controls.
+2. Select a library or enter its ID. Retrieve or update its metadata as needed.
+3. In **Documents**, upload a source and list or retrieve document records until
+   provider indexing has completed. Library documents are distinct from Files API objects.
+4. In **Ask**, select a model and enter a question; choose multiple libraries to survey
+   them together. The answer, native grounding references and usage appear below the request.
+5. Delete a document or library only after confirming the relevant ID and deletion.
+
+Libraries do not expose generic vector-store operations, embedding upload, or raw
+similarity scores. Indexing and retrieval are managed by Mistral.

@@ -2657,7 +2657,8 @@ class Libraries( Mistral ):
 			self.request = { 'model': self.model, 'inputs': self.query,
 				'tools': [ { 'type': 'document_library', 'library_ids': self.library_ids } ] }
 			self.client = self.get_client( )
-			self.response = self.client.beta.conversations.start( **self.request ).model_dump( mode='json' )
+			self.response = self.client.beta.conversations.start(
+				**self.request ).model_dump( mode='json' )
 			parts = [ ]
 			for output in self.response[ 'outputs' ]:
 				if output.get( 'type' ) == 'message.output':

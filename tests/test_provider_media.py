@@ -67,8 +67,10 @@ def test_documents( transport: tuple, module: object ) -> None:
 	files = module.Files( )
 	files.client = anthropic if module is claude else mistral_client
 	for count in [ 1, 1, 2 ]:
-		if module is mistral:
-			replies.extend( [ { 'url': 'https://example.org/document.pdf' } ] * count )
+		for _ in range( count ):
+			replies.append( CLAUDE_FILE if module is claude else MISTRAL_FILE )
+			if module is mistral:
+				replies.append( { 'url': 'https://example.org/document.pdf' } )
 		replies.append( CLAUDE_MESSAGE if module is claude else MISTRAL_MESSAGE )
 	assert files.summarize( 'file_1', 'test' ) == 'answer'
 	assert files.search( 'file_1', 'find', 'test' ) == 'answer'
@@ -299,6 +301,8 @@ def test_voice_pagination( transport: tuple ) -> None:
 		voice = { 'name': 'test', 'id': str( index ), 'created_at': '2026-01-01T00:00:00Z', 'user_id': None, 'type': 'custom' }
 		replies.append( { 'data': [ voice ], 'next_page_token': 'next' if index == 0 else None } )
 	with patch.object( wrapper, 'get_client', wraps=wrapper.get_client ) as get_client:
+		assert wrapper.voice_options == [ ]
+		assert wrapper.list_voices( ) == [ '0', '1' ]
 		assert wrapper.voice_options == [ '0', '1' ]
 		get_client.assert_called_once_with( )
 	assert calls[ -1 ].url.params[ 'page_token' ] == 'next'
@@ -550,3 +554,120 @@ def test_application_scope( ) -> None:
 		assert not { 'Batches', 'Skills', 'Agents', 'Conversations', 'Classifiers', 'FIM', 'DocumentQnA' }.intersection( vars( module ) )
 	assert not { 'Embeddings', 'TTS', 'Transcription', 'VectorStores' }.intersection( vars( claude ) )
 	assert not { 'VectorStores', 'Translation' }.intersection( vars( mistral ) )
+
+
+def test_provider_configuration( ) -> None:
+	"""Keep configuration choices aligned with provider classes without activating the UI."""
+	import config as cfg
+	assert cfg.CLAUDE_GENERATION == cfg.CLAUDE_EDITING == cfg.MISTRAL_EDITING == [ ]
+	assert 'Audio' not in cfg.CLAUDE_MODES and 'Embeddings' not in cfg.CLAUDE_MODES
+	assert 'Libraries' in cfg.MISTRAL_MODES
+	for provider, module in ( ( 'Claude', claude ), ( 'Mistral', mistral ) ):
+		for mode, names in cfg.PROVIDER_CLASS_MAP[ provider ].items( ):
+			assert mode in cfg.CLASS_MODE_MAP[ provider ]
+			for name in names if isinstance( names, list ) else [ names ]:
+				assert name in vars( module )
+		assert provider not in cfg.PROVIDERS
+	assert mistral.TTS( ).model_options == cfg.MISTRAL_TTS
+	assert mistral.Transcription( ).model_options == cfg.MISTRAL_TRANSCRIPTION
+	assert mistral.OCR( ).model_options == cfg.MISTRAL_OCR
+
+
+def test_claude_file_content( transport: tuple, tmp_path: Path ) -> None:
+	"""Route PDF, plain text and images using native Claude file blocks."""
+	client, _, calls, replies = transport
+	files = claude.Files( )
+	files.client = client
+	source = tmp_path / 'source.csv'
+	source.write_text( 'a,b', encoding='utf-8' )
+	text = dict( CLAUDE_FILE, mime_type='text/plain', filename='source.csv' )
+	image = dict( CLAUDE_FILE, id='file_img', mime_type='image/png', filename='image.png' )
+	replies.extend( [ text, text, image, CLAUDE_MESSAGE, text, CLAUDE_MESSAGE ] )
+	assert files.upload( str( source ) )[ 'mime_type' ] == 'text/plain'
+	assert b'Content-Type: text/plain' in calls[ 0 ].content
+	assert files.survey( [ 'file_1', 'file_img' ], 'compare', 'test', max_tokens=0, instruct='Be concise' ) == 'answer'
+	request = json.loads( calls[ -1 ].content )
+	assert request[ 'max_tokens' ] == 4096 and request[ 'system' ] == 'Be concise'
+	blocks = request[ 'messages' ][ 0 ][ 'content' ]
+	assert blocks[ 0 ][ 'citations' ] == { 'enabled': True }
+	assert blocks[ 1 ][ 'type' ] == 'image'
+	assert files.extract( 'file_1', 'test' ) == 'answer'
+	assert files.get_usage( )[ 'input_tokens' ] == 2
+	replies.append( dict( CLAUDE_FILE, mime_type='application/zip' ) )
+	with pytest.raises( Error, match='unsupported' ):
+		files.search( 'file_1', 'test', 'test' )
+
+
+def test_mistral_file_content( transport: tuple ) -> None:
+	"""Select image, text and OCR inputs based on actual file metadata."""
+	_, client, calls, replies = transport
+	files = mistral.Files( )
+	files.client = client
+	ocr = { 'model': 'test', 'pages': [ { 'index': 0, 'markdown': 'office text',
+		'images': [ ], 'dimensions': None } ], 'usage_info': { 'pages_processed': 1 } }
+	replies.extend( [ dict( MISTRAL_FILE, filename='image.png' ), { 'url': 'https://example.org/image.png' },
+		dict( MISTRAL_FILE, filename='source.txt' ), httpx2.Response( 200, content=b'plain text',
+			headers={ 'content-type': 'application/octet-stream' } ),
+		dict( MISTRAL_FILE, filename='source.docx' ), ocr, MISTRAL_MESSAGE ] )
+	assert files.survey( [ 'image', 'text', 'office' ], 'compare', 'test', instruct='Explain' ) == 'answer'
+	request = json.loads( calls[ -1 ].content )
+	assert request[ 'messages' ][ 0 ] == { 'role': 'system', 'content': 'Explain' }
+	blocks = request[ 'messages' ][ 1 ][ 'content' ]
+	assert blocks[ 0 ][ 'type' ] == 'image_url'
+	assert blocks[ 1 ][ 'text' ] == 'plain text'
+	assert blocks[ 2 ][ 'text' ] == 'office text'
+	assert files.get_usage( )[ 'total_tokens' ] == 3
+
+
+def test_streamed_speech( transport: tuple, tmp_path: Path ) -> None:
+	"""Retain separately encoded speech chunks and completion usage."""
+	_, client, calls, replies = transport
+	speech = mistral.TTS( )
+	speech.client = client
+	events = [ { 'type': 'speech.audio.delta', 'audio_data': 'YQ==' },
+		{ 'type': 'speech.audio.delta', 'audio_data': 'YmM=' },
+		{ 'type': 'speech.audio.done', 'usage': { 'total_tokens': 3 } } ]
+	stream = ''.join( 'event: ' + item[ 'type' ] + '\ndata: ' + json.dumps( item ) + '\n\n' for item in events )
+	replies.append( httpx2.Response( 200, text=stream, headers={ 'content-type': 'text/event-stream' } ) )
+	chunks = [ ]
+	path = tmp_path / 'speech.mp3'
+	assert speech.create_speech( 'hello', 'test', 'voice', file_path=str( path ),
+		stream=True, expressiveness=2, stream_handler=chunks.append ) == b'abc'
+	assert chunks == [ b'a', b'bc' ] and path.read_bytes( ) == b'abc'
+	assert speech.extract_audio( ) == b'abc'
+	assert speech.response[ 'usage' ][ 'total_tokens' ] == 3
+	assert json.loads( calls[ -1 ].content )[ 'expressiveness' ] == 2
+
+
+def test_transcription_controls( transport: tuple, tmp_path: Path ) -> None:
+	"""Omit automatic language hints and forward explicit temperature settings."""
+	_, client, calls, replies = transport
+	wrapper = mistral.Transcription( )
+	wrapper.client = client
+	path = tmp_path / 'test.wav'
+	path.write_bytes( b'audio' )
+	replies.append( { 'text': 'hello', 'model': 'test', 'language': 'en', 'usage': { } } )
+	assert wrapper.transcribe( str( path ), 'test', language='auto', temperature=0.2 ) == 'hello'
+	assert b'name="language"' not in calls[ -1 ].content
+	assert b'name="temperature"' in calls[ -1 ].content
+	assert wrapper.request[ 'temperature' ] == 0.2
+	with pytest.raises( Error, match='temperature' ):
+		wrapper.transcribe( str( path ), 'test', temperature=-0.1 )
+
+
+def test_library_grounding( transport: tuple ) -> None:
+	"""Preserve real conversation references, system instructions and usage."""
+	_, client, calls, replies = transport
+	wrapper = mistral.Libraries( )
+	wrapper.client = client
+	reference = { 'type': 'tool_reference', 'tool': 'document_library', 'title': 'source.pdf' }
+	message = { 'type': 'message.output', 'object': 'entry', 'role': 'assistant', 'id': 'entry_1',
+		'content': [ { 'type': 'text', 'text': 'answer' }, reference ] }
+	replies.append( { 'object': 'conversation.response', 'conversation_id': '1',
+		'usage': { 'total_tokens': 3 }, 'outputs': [ message ] } )
+	assert wrapper.search( 'library', 'question', 'test', max_tokens=512, instruct='Cite sources' ) == 'answer'
+	request = json.loads( calls[ -1 ].content )
+	assert request[ 'completion_args' ][ 'max_tokens' ] == 512
+	assert request[ 'instructions' ] == 'Cite sources'
+	assert wrapper.get_sources( )[ 0 ][ 'title' ] == 'source.pdf'
+	assert wrapper.get_usage( )[ 'total_tokens' ] == 3

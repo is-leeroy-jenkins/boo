@@ -60,20 +60,20 @@ def throw_if( name: str, value: object ) -> None:
 
 	Args:
 	    name (str): Argument name included in validation error messages.
-	    value (object): Candidate value to validate or normalize.
+	    value (object): Candidate value to validate.
 
 	Returns:
-	    None: This method updates instance state or validates input and does not return a value.
+	    None: Validates the supplied value.
 
 	Raises:
 	    ValueError: Raised when the method cannot satisfy its documented value requirement.
 	"""
 	if value is None:
 		raise ValueError( f'Argument "{name}" cannot be empty!' )
-	
+
 	if isinstance( value, str ) and (not value.strip( )):
 		raise ValueError( f'Argument "{name}" cannot be empty!' )
-	
+
 	if isinstance( value, (list, tuple, dict, set) ) and len( value ) == 0:
 		raise ValueError( f'Argument "{name}" cannot be empty!' )
 
@@ -120,6 +120,7 @@ class Mistral( ):
 		"""
 		try:
 			if self.client is None:
+				throw_if( 'MISTRAL_API_KEY', self.api_key )
 				self.client = MistralClient( api_key=self.api_key )
 			return self.client
 		except Error:
@@ -130,7 +131,7 @@ class Mistral( ):
 			exception.cause = 'Mistral'
 			exception.method = 'get_client( self ) -> MistralClient'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 class Chat( Mistral ):
 	"""Generate text and retain structured provider results.
@@ -143,11 +144,13 @@ class Chat( Mistral ):
 		response (Optional[ Dict[ str, Any ] ]): Last completed response or latest streamed event.
 		output_text (Optional[ str ]): Generated text excluding reasoning blocks.
 		usage (Optional[ Dict[ str, Any ] ]): Provider token counts.
+		sources (Optional[ List[ Dict[ str, Any ] ] ]): Native source reference chunks.
+		conversation (Optional[ bool ]): Whether built-in tools require Conversations.
 		tool_calls (Optional[ List[ Dict[ str, Any ] ] ]): Tool requests in provider format.
 		prompt (Optional[ str ]): Latest user input.
 		instruct (Optional[ str ]): System instructions.
 		history (Optional[ List[ Dict[ str, Any ] ] ]): Prior provider messages including tool results.
-		tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions.
+		tools (Optional[ List[ str | Dict[ str, Any ] ] ]): Native tool definitions.
 		format (Optional[ Dict[ str, Any ] ]): Output JSON schema.
 		reasoning (Optional[ str ]): Requested thinking mode or effort.
 		max_tokens (Optional[ int ]): Maximum output length.
@@ -165,16 +168,18 @@ class Chat( Mistral ):
 		token_request (Optional[ Dict[ str, Any ] ]): Token count request arguments.
 		stream (bool): Whether the most recent generation used streaming.
 	"""
-	
+
 	request: Optional[ Dict[ str, Any ] ]
 	response: Optional[ Dict[ str, Any ] ]
 	output_text: Optional[ str ]
 	usage: Optional[ Dict[ str, Any ] ]
 	tool_calls: Optional[ List[ Dict[ str, Any ] ] ]
+	sources: Optional[ List[ Dict[ str, Any ] ] ]
+	conversation: Optional[ bool ]
 	prompt: Optional[ str ]
 	instruct: Optional[ str ]
 	history: Optional[ List[ Dict[ str, Any ] ] ]
-	tools: Optional[ List[ Dict[ str, Any ] ] ]
+	tools: Optional[ List[ str | Dict[ str, Any ] ] ]
 	format: Optional[ Dict[ str, Any ] ]
 	reasoning: Optional[ str ]
 	max_tokens: Optional[ int ]
@@ -212,6 +217,7 @@ class Chat( Mistral ):
 		self.output_text = ''
 		self.usage = { }
 		self.tool_calls = [ ]
+		self.sources = [ ]
 		self.prompt = None
 		self.instruct = ''
 		self.history = [ ]
@@ -232,6 +238,7 @@ class Chat( Mistral ):
 		self.token_instruct = ''
 		self.token_request = { }
 		self.stream = False
+		self.conversation = False
 
 	@property
 	def model_options( self ) -> List[ str ]:
@@ -255,7 +262,34 @@ class Chat( Mistral ):
 		Returns:
 			List[ str ]: Supported reasoning options.
 		"""
-		return [ 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max' ]
+		return self.get_reasoning_options( self.model )
+
+	def get_reasoning_options( self, model: str ) -> List[ str ]:
+		"""Return model-specific reasoning choices.
+
+		Purpose:
+			Restrict advertised effort settings to documented model capabilities.
+
+		Args:
+			model (str): Provider model identifier.
+
+		Returns:
+			List[ str ]: Supported reasoning choices.
+		"""
+		try:
+			throw_if( 'model', model )
+			if model.startswith( ( 'mistral-large-latest', 'mistral-large-4' ) ):
+				return [ 'low', 'medium', 'high' ]
+			if model.startswith( ( 'mistral-small-latest', 'mistral-small-2603', 'mistral-medium-latest', 'mistral-medium-3-5' ) ):
+				return [ 'none', 'high' ]
+			return [ 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max' ]
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Chat'
+			exception.method = 'get_reasoning_options( self, model: str ) -> List[ str ]'
+			Logger( ).write( exception )
+			raise exception from e
 
 	@property
 	def tool_options( self ) -> List[ str ]:
@@ -267,7 +301,7 @@ class Chat( Mistral ):
 		Returns:
 			List[ str ]: Supported tool options.
 		"""
-		return [ 'function' ]
+		return [ 'web_search', 'code_interpreter' ]
 
 	@property
 	def choice_options( self ) -> List[ str ]:
@@ -338,7 +372,7 @@ class Chat( Mistral ):
 		Returns:
 			Dict[ str, Any ]: The JSON schema configuration.
 		"""
-		if self.format == { 'type': 'json_object' }:
+		if self.format == { 'type': 'json_object' } or (self.format.get( 'type' ) == 'json_schema' and 'json_schema' in self.format):
 			return self.format
 		return { 'type': 'json_schema',
 			'json_schema': { 'name': 'response', 'schema': self.format, 'strict': True } }
@@ -352,7 +386,7 @@ class Chat( Mistral ):
 		Returns:
 			List[ Dict[ str, Any ] ]: Native tool definitions.
 		"""
-		return self.tools.copy( )
+		return [ { 'type': tool } if isinstance( tool, str ) else tool for tool in self.tools ]
 
 	def build_request( self ) -> Dict[ str, Any ]:
 		"""Return SDK generation arguments.
@@ -363,7 +397,7 @@ class Chat( Mistral ):
 		Returns:
 			Dict[ str, Any ]: SDK arguments for the current turn.
 		"""
-		self.request = { 'model': self.model, 'messages': self.build_input( ), 
+		self.request = { 'model': self.model, 'messages': self.build_input( ),
 			'max_tokens': self.max_tokens }
 		if self.tools:
 			self.request[ 'tools' ] = self.build_tools( )
@@ -387,9 +421,22 @@ class Chat( Mistral ):
 			self.request[ 'random_seed' ] = self.random_seed
 		if self.parallel_tool_calls is not None:
 			self.request[ 'parallel_tool_calls' ] = self.parallel_tool_calls
+		self.conversation = any( tool.get( 'type' ) in ( 'web_search', 'web_search_premium', 'code_interpreter' ) for tool in self.request.get( 'tools', [ ] ) )
+		if self.conversation:
+			if self.parallel_tool_calls is not None or isinstance( self.tool_choice, dict ):
+				raise ValueError( 'Conversations does not support these tool configuration parameters.' )
+			arguments = { key: value for key, value in self.request.items( ) if key not in ( 'model', 'messages', 'tools' ) }
+			if any( item.get( 'role' ) not in ( 'user', 'assistant' ) or not item.get( 'content' ) for item in self.history ):
+				raise ValueError( 'Conversations history requires user and assistant content.' )
+			entries = [ { 'type': 'message.input', 'role': item[ 'role' ], 'content': item[ 'content' ] } for item in self.history ]
+			entries.append( { 'type': 'message.input', 'role': 'user', 'content': self.prompt } )
+			self.request = { 'model': self.model, 'inputs': entries, 'tools': self.build_tools( ), 'completion_args': arguments, 'store': False }
+			if self.instruct:
+				self.request[ 'instructions' ] = self.instruct
 		self.response = { }
 		self.output_text = ''
 		self.tool_calls = [ ]
+		self.sources = [ ]
 		self.usage = { }
 		return self.request
 
@@ -421,13 +468,15 @@ class Chat( Mistral ):
 				self.token_request[ 'instructions' ] = self.token_instruct
 			self.client = self.get_client( )
 			return self.client.responses.count_input_tokens( **self.token_request ).input_tokens
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Chat'
 			exception.method = 'count_tokens( self, **args ) -> int'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def create_response( self, prompt: str, model: str, instruct: str='' ) -> Dict[ str, Any ]:
 		"""Return a stateless Responses API result.
@@ -460,6 +509,7 @@ class Chat( Mistral ):
 			self.client = self.get_client( )
 			self.response = self.client.responses.create( **self.request ).model_dump( mode='json' )
 			self.stream = False
+			self.sources = [ ]
 			self.usage = self.response.get( 'usage' ) or { }
 			items = self.response.get( 'output' ) or [ ]
 			self.tool_calls = [ item for item in items if item.get( 'type' ) == 'function_call' ]
@@ -467,24 +517,17 @@ class Chat( Mistral ):
 				block[ 'text' ] for item in items if item.get( 'type' ) == 'message' for block in
 				item[ 'content' ] if block.get( 'type' ) == 'output_text' )
 			return self.response
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Chat'
 			exception.method = 'create_response( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
-	def configure_options( self, instruct: str='', max_tokens: int=4096, reasoning: str='', 
-		format: Optional[ Dict[ str, Any ] | str ]=None, 
-		tools: Optional[ List[ Dict[ str, Any ] ] ]=None, 
-		history: Optional[ List[ Dict[ str, Any ] ] ]=None, 
-		temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, 
-		model: Optional[ str ]=None, tool_choice: Optional[ str | Dict[ str, Any ] ]=None, 
-		stop_sequences: Optional[ List[ str ] ]=None, parallel_tool_calls: Optional[ bool ]=None, 
-		random_seed: Optional[ int ]=None, context: Optional[ List[ Dict[ str, Any ] ] ]=None, 
-		response_schema: Optional[ Dict[ str, Any ] ]=None, 
-		frequency: Optional[ float ]=None, presence: Optional[ float ]=None ) -> None:
+	def configure_options( self, instruct: str='', max_tokens: int=4096, reasoning: str='', format: Optional[ Dict[ str, Any ] | str ]=None, tools: Optional[ List[ str | Dict[ str, Any ] ] ]=None, history: Optional[ List[ Dict[ str, Any ] ] ]=None, temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, model: Optional[ str ]=None, tool_choice: Optional[ str | Dict[ str, Any ] ]=None, stop_sequences: Optional[ List[ str ] ]=None, parallel_tool_calls: Optional[ bool ]=None, random_seed: Optional[ int ]=None, context: Optional[ List[ Dict[ str, Any ] ] ]=None, response_schema: Optional[ Dict[ str, Any ] ]=None, frequency: Optional[ float ]=None, presence: Optional[ float ]=None ) -> None:
 		"""Configure generation options for the selected model.
 
 		Purpose:
@@ -495,7 +538,7 @@ class Chat( Mistral ):
 			max_tokens (int): Positive output token limit, default 4096.
 			reasoning (str): Reasoning option from reasoning_options, empty for the model default.
 			format (Optional[ Dict[ str, Any ] | str ]): Native schema, format selection, or None.
-			tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions, or None to omit tools.
+			tools (Optional[ List[ str | Dict[ str, Any ] ] ]): Native tool definitions, or None to omit tools.
 			history (Optional[ List[ Dict[ str, Any ] ] ]): Prior provider messages, or None for a new conversation.
 			temperature (Optional[ float ]): Sampling temperature from 0 to 1, omitted by default.
 			top_p (Optional[ float ]): Nucleus probability from 0 to 1, omitted by default.
@@ -520,7 +563,8 @@ class Chat( Mistral ):
 				raise TypeError( 'instruct must be a string.' )
 			if type( max_tokens ) is not int or max_tokens <= 0:
 				raise ValueError( 'max_tokens must be a positive integer.' )
-			if reasoning != '' and reasoning not in self.reasoning_options:
+			selected_model = self.model if model is None else model
+			if reasoning and reasoning not in self.get_reasoning_options( selected_model ):
 				raise ValueError( 'Unsupported reasoning option.' )
 			if context is not None:
 				if history is not None:
@@ -538,20 +582,28 @@ class Chat( Mistral ):
 					raise ValueError( 'Unsupported response format.' )
 			if format is not None and (not isinstance( format, dict ) or not format):
 				raise ValueError( 'format must be a nonempty JSON schema.' )
-			for items in (tools, history):
-				if items is not None and (not isinstance( items, list ) or \ 
-				                          any( not isinstance( item, dict ) for item in items )):
-					raise TypeError( 'tools and history must be lists of dictionaries.' )
-			for value in (temperature, top_p):
-				if value is not None and (type( value ) not in (int, float) or not 0 <= value <= 1):
-					raise ValueError( 'temperature and top_p must be numbers between 0 and 1.' )
+			if history is not None and (not isinstance( history, list ) or any( not isinstance( item, dict ) for item in history )):
+				raise TypeError( 'history must be a list of dictionaries.' )
+			if tools is not None:
+				if not isinstance( tools, list ):
+					raise TypeError( 'tools must be a list.' )
+				for tool in tools:
+					if isinstance( tool, str ):
+						if tool not in self.tool_options:
+							raise ValueError( 'Tool requires a supported name or native definition.' )
+					elif not isinstance( tool, dict ):
+						raise TypeError( 'Tool must be a name or native definition.' )
+			if temperature is not None and (type( temperature ) not in (int, float) or not 0 <= temperature <= 1):
+				raise ValueError( 'temperature must be between 0 and 1.' )
+			if top_p is not None and (type( top_p ) not in (int, float) or not 0 <= top_p <= 1):
+				raise ValueError( 'top_p must be between 0 and 1.' )
 			for value in (frequency, presence):
 				if value is not None and (type( value ) not in (int, float) or not -2 <= value <= 2):
 					raise ValueError( 'Penalties must be numbers between -2 and 2.' )
 			if stop_sequences is not None:
 				if not isinstance( stop_sequences, list ):
 					raise TypeError( 'stop_sequences requires a list.' )
-				if any( not isinstance( sequence, str ) or \ 
+				if any( not isinstance( sequence, str ) or
 				        sequence == '' for sequence in stop_sequences ):
 					raise ValueError( 'Stop sequences must be nonempty strings.' )
 			if random_seed is not None and (type( random_seed ) is not int or random_seed < 0):
@@ -579,13 +631,15 @@ class Chat( Mistral ):
 			self.stop_sequences = stop_sequences
 			self.parallel_tool_calls = parallel_tool_calls
 			self.random_seed = random_seed
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Chat'
 			exception.method = 'configure_options( self, **args ) -> None'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def prepare_request( self ) -> None:
 		"""Prepare the current generation request.
@@ -605,13 +659,38 @@ class Chat( Mistral ):
 			throw_if( 'prompt', self.prompt )
 			throw_if( 'model', self.model )
 			self.build_request( )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Chat'
 			exception.method = 'prepare_request( self ) -> None'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
+
+	def capture_content( self, content: str | List[ Dict[ str, Any ] ]='' ) -> str:
+		"""Extract visible text and collect source references.
+
+		Purpose:
+			Use the same content handling for Chat Completions and Conversations.
+
+		Args:
+			content (str | List[ Dict[ str, Any ] ]): Provider response content; empty if absent.
+
+		Returns:
+			str: Visible response text.
+		"""
+		if isinstance( content, str ):
+			return content
+		parts = [ ]
+		for block in content:
+			if block.get( 'type' ) == 'text':
+				parts.append( block[ 'text' ] )
+			elif block.get( 'type' ) in ( 'reference', 'tool_reference' ):
+				if block not in self.sources:
+					self.sources.append( block )
+		return ''.join( parts )
 
 	def capture_response( self ) -> str:
 		"""Collect text, usage and tool requests.
@@ -628,9 +707,7 @@ class Chat( Mistral ):
 		if not choices:
 			return ''
 		message = choices[ 0 ].get( 'delta' ) or choices[ 0 ].get( 'message' ) or { }
-		content = message.get( 'content' ) or ''
-		if isinstance( content, list ):
-			content = ''.join( block[ 'text' ] for block in content if block.get('type') == 'text' )
+		content = self.capture_content( message.get( 'content' ) or '' )
 		self.output_text += content
 		for call in message.get( 'tool_calls' ) or [ ]:
 			if 'delta' not in choices[ 0 ]:
@@ -654,18 +731,7 @@ class Chat( Mistral ):
 				target[ 'function' ][ 'arguments' ] += arguments
 		return content
 
-	def generate_text( self, prompt: str, model: str, instruct: str='', max_tokens: int=4096, 
-		reasoning: str='', format: Optional[ Dict[ str, Any ] | str ]=None, 
-		tools: Optional[ List[ Dict[ str, Any ] ] ]=None, 
-		history: Optional[ List[ Dict[ str, Any ] ] ]=None, 
-		temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, 
-		tool_choice: Optional[ str | Dict[ str, Any ] ]=None, 
-		stop_sequences: Optional[ List[ str ] ]=None, parallel_tool_calls: Optional[ bool ]=None, 
-		random_seed: Optional[ int ]=None, stream: bool=False, 
-		context: Optional[ List[ Dict[ str, Any ] ] ]=None, 
-		stream_handler: Optional[ Callable[ [ str ], None ] ]=None, 
-		response_schema: Optional[ Dict[ str, Any ] ]=None, frequency: Optional[ float ]=None, 
-		presence: Optional[ float ]=None ) -> str:
+	def generate_text( self, prompt: str, model: str, instruct: str='', max_tokens: int=4096, reasoning: str='', format: Optional[ Dict[ str, Any ] | str ]=None, tools: Optional[ List[ str | Dict[ str, Any ] ] ]=None, history: Optional[ List[ Dict[ str, Any ] ] ]=None, temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, tool_choice: Optional[ str | Dict[ str, Any ] ]=None, stop_sequences: Optional[ List[ str ] ]=None, parallel_tool_calls: Optional[ bool ]=None, random_seed: Optional[ int ]=None, stream: bool=False, context: Optional[ List[ Dict[ str, Any ] ] ]=None, stream_handler: Optional[ Callable[ [ str ], None ] ]=None, response_schema: Optional[ Dict[ str, Any ] ]=None, frequency: Optional[ float ]=None, presence: Optional[ float ]=None ) -> str:
 		"""Return generated text.
 
 		Purpose:
@@ -678,7 +744,7 @@ class Chat( Mistral ):
 			max_tokens (int): Positive output token limit, default 4096.
 			reasoning (str): Reasoning option from reasoning_options, empty for the model default.
 			format (Optional[ Dict[ str, Any ] | str ]): Native JSON schema, format selection, or None.
-			tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions, or None to omit tools.
+			tools (Optional[ List[ str | Dict[ str, Any ] ] ]): Native tool definitions, or None to omit tools.
 			history (Optional[ List[ Dict[ str, Any ] ] ]): Prior provider messages, or None for a new conversation.
 			temperature (Optional[ float ]): Sampling temperature from 0 to 1, omitted by default.
 			top_p (Optional[ float ]): Nucleus probability from 0 to 1, omitted by default.
@@ -700,49 +766,51 @@ class Chat( Mistral ):
 			Error: The input is invalid or generation fails.
 		"""
 		try:
-			throw_if( 'prompt', prompt )
-			throw_if( 'model', model )
 			if not isinstance( stream, bool ):
 				raise TypeError( 'stream must be a boolean.' )
 			if stream_handler is not None and not callable( stream_handler ):
 				raise TypeError( 'stream_handler must be callable.' )
 			if stream:
-				for fragment in self.generate_text_stream( prompt, model, instruct, max_tokens, 
-						reasoning, format, tools, history, temperature, top_p, tool_choice, 
-						stop_sequences, parallel_tool_calls, random_seed, context=context, 
+				for fragment in self.generate_text_stream( prompt, model, instruct, max_tokens,
+						reasoning, format, tools, history, temperature, top_p, tool_choice,
+						stop_sequences, parallel_tool_calls, random_seed, context=context,
 						response_schema=response_schema, frequency=frequency, presence=presence ):
 					if stream_handler is not None:
 						stream_handler( fragment )
 				return self.output_text
+			throw_if( 'prompt', prompt )
+			throw_if( 'model', model )
 			self.configure_options( instruct, max_tokens, reasoning, format, tools, history, temperature, top_p,
 				model=model, tool_choice=tool_choice, stop_sequences=stop_sequences,
-				parallel_tool_calls=parallel_tool_calls, random_seed=random_seed, context=context, 
+				parallel_tool_calls=parallel_tool_calls, random_seed=random_seed, context=context,
 				response_schema=response_schema, frequency=frequency, presence=presence )
 			self.prompt = prompt
 			self.stream = False
 			self.build_request( )
 			self.client = self.get_client( )
-			self.response = self.client.chat.complete( **self.request ).model_dump( mode='json' )
-			self.capture_response( )
+			if self.conversation:
+				self.response = self.client.beta.conversations.start( **self.request ).model_dump( mode='json' )
+				self.usage = self.response.get( 'usage' ) or { }
+				for output in self.response[ 'outputs' ]:
+					if output.get( 'type' ) == 'message.output':
+						self.output_text += self.capture_content( output[ 'content' ] )
+					elif output.get( 'type' ) == 'function.call':
+						self.tool_calls.append( output )
+			else:
+				self.response = self.client.chat.complete( **self.request ).model_dump( mode='json' )
+				self.capture_response( )
 			return self.output_text
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Chat'
 			exception.method = 'generate_text( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
-	def generate_text_stream( self, prompt: str, model: str, instruct: str='', max_tokens: int=4096,
-		reasoning: str='', format: Optional[ Dict[ str, Any ] | str ]=None,
-		tools: Optional[ List[ Dict[ str, Any ] ] ]=None,
-		history: Optional[ List[ Dict[ str, Any ] ] ]=None,
-		temperature: Optional[ float ]=None, top_p: Optional[ float ]=None,
-		tool_choice: Optional[ str | Dict[ str, Any ] ]=None,
-		stop_sequences: Optional[ List[ str ] ]=None, parallel_tool_calls: Optional[ bool ]=None,
-		random_seed: Optional[ int ]=None, context: Optional[ List[ Dict[ str, Any ] ] ]=None,
-		response_schema: Optional[ Dict[ str, Any ] ]=None, frequency: Optional[ float ]=None,
-		presence: Optional[ float ]=None ) -> Iterator[ str ]:
+	def generate_text_stream( self, prompt: str, model: str, instruct: str='', max_tokens: int=4096, reasoning: str='', format: Optional[ Dict[ str, Any ] | str ]=None, tools: Optional[ List[ str | Dict[ str, Any ] ] ]=None, history: Optional[ List[ Dict[ str, Any ] ] ]=None, temperature: Optional[ float ]=None, top_p: Optional[ float ]=None, tool_choice: Optional[ str | Dict[ str, Any ] ]=None, stop_sequences: Optional[ List[ str ] ]=None, parallel_tool_calls: Optional[ bool ]=None, random_seed: Optional[ int ]=None, context: Optional[ List[ Dict[ str, Any ] ] ]=None, response_schema: Optional[ Dict[ str, Any ] ]=None, frequency: Optional[ float ]=None, presence: Optional[ float ]=None ) -> Iterator[ str ]:
 		"""Yield generated text fragments.
 
 		Purpose:
@@ -755,7 +823,7 @@ class Chat( Mistral ):
 			max_tokens (int): Positive output token limit, default 4096.
 			reasoning (str): Reasoning option from reasoning_options, empty for the model default.
 			format (Optional[ Dict[ str, Any ] | str ]): Native JSON schema, format selection, or None.
-			tools (Optional[ List[ Dict[ str, Any ] ] ]): Native tool definitions, or None to omit tools.
+			tools (Optional[ List[ str | Dict[ str, Any ] ] ]): Native tool definitions, or None to omit tools.
 			history (Optional[ List[ Dict[ str, Any ] ] ]): Prior provider messages, or None for a new conversation.
 			temperature (Optional[ float ]): Sampling temperature from 0 to 1, omitted by default.
 			top_p (Optional[ float ]): Nucleus probability from 0 to 1, omitted by default.
@@ -786,19 +854,45 @@ class Chat( Mistral ):
 			self.stream = True
 			self.build_request( )
 			self.client = self.get_client( )
-			with self.client.chat.stream( **self.request ) as stream:
-				for event in stream:
-					self.response = event.data.model_dump( mode='json' )
-					fragment = self.capture_response( )
-					if fragment:
-						yield fragment
+			if self.conversation:
+				with self.client.beta.conversations.start_stream( **self.request ) as stream:
+					for event in stream:
+						data = event.data.model_dump( mode='json' )
+						if data[ 'type' ] == 'message.output.delta':
+							content = data[ 'content' ]
+							fragment = self.capture_content( content if isinstance( content, (str, list) ) else [ content ] )
+							self.output_text += fragment
+							if fragment:
+								yield fragment
+						elif data[ 'type' ] == 'function.call.delta':
+							target = next( ( call for call in self.tool_calls if call[ 'tool_call_id' ] == data[ 'tool_call_id' ] ), None )
+							if target is None:
+								self.tool_calls.append( data )
+							else:
+								target[ 'arguments' ] += data[ 'arguments' ]
+						elif data[ 'type' ] == 'conversation.response.done':
+							self.usage = data[ 'usage' ]
+						elif data[ 'type' ] == 'conversation.response.error':
+							raise ValueError( data[ 'message' ] )
+			else:
+				with self.client.chat.stream( **self.request ) as stream:
+					for event in stream:
+						self.response = event.data.model_dump( mode='json' )
+						fragment = self.capture_response( )
+						if fragment:
+							yield fragment
+			self.response[ 'usage' ] = self.usage
+			self.response[ 'choices' ] = [ { 'message': { 'role': 'assistant', 'content': [ { 'type': 'text', 'text': self.output_text } ] + self.sources, 'tool_calls': self.tool_calls } } ]
+
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Chat'
 			exception.method = 'generate_text_stream( self, **args ) -> Iterator[ str ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def get_output_text( self ) -> str:
 		"""Return visible text.
@@ -833,6 +927,18 @@ class Chat( Mistral ):
 		"""
 		return self.tool_calls
 
+
+	def get_sources( self ) -> List[ Dict[ str, Any ] ]:
+		"""Return reference chunks from the current response.
+
+		Purpose:
+			Supply Boo with native grounding and tool references.
+
+		Returns:
+			List[ Dict[ str, Any ] ]: Provider source records.
+		"""
+		return self.sources
+
 class Images( Mistral ):
 	"""Analyze images with Mistral.
 
@@ -841,6 +947,7 @@ class Images( Mistral ):
 
 	Attributes:
 		images (Optional[ List[ str ] ]): Local image paths.
+		generated_images (Optional[ List[ bytes ] ]): Downloaded generated images.
 		file_id (Optional[ str ]): Generated image identifier.
 		text (Optional[ str ]): Image analysis prompt.
 		instruct (Optional[ str ]): System instructions.
@@ -853,6 +960,7 @@ class Images( Mistral ):
 
 	images: Optional[ List[ str ] ]
 	file_id: Optional[ str ]
+	generated_images: Optional[ List[ bytes ] ]
 	text: Optional[ str ]
 	instruct: Optional[ str ]
 	max_tokens: Optional[ int ]
@@ -877,6 +985,7 @@ class Images( Mistral ):
 		self.model = model
 		self.images = [ ]
 		self.file_id = None
+		self.generated_images = [ ]
 		self.text = None
 		self.instruct = None
 		self.max_tokens = 4096
@@ -895,7 +1004,7 @@ class Images( Mistral ):
 		Returns:
 			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ 'mistral-small-latest', 'mistral-medium-latest', 'mistral-large-latest' ]
+		return [ 'mistral-medium-latest', 'mistral-large-latest' ]
 
 	@property
 	def analysis_model_options( self ) -> List[ str ]:
@@ -907,7 +1016,7 @@ class Images( Mistral ):
 		Returns:
 			List[ str ]: Vision model identifiers.
 		"""
-		return self.model_options
+		return [ 'mistral-small-latest', 'mistral-medium-latest', 'mistral-large-latest' ]
 
 	@property
 	def mime_options( self ) -> List[ str ]:
@@ -942,16 +1051,17 @@ class Images( Mistral ):
 				data = base64.b64encode( Path( path ).read_bytes( ) ).decode( 'ascii' )
 				blocks.append( { 'type': 'image_url', 'image_url': f'data:{mime};base64,{data}' } )
 			return blocks
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Images'
 			exception.method = 'build_image_input( self ) -> List[ Dict[ str, Any ] ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
-	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str='',
-		max_tokens: int=4096 ) -> str:
+	def analyze( self, text: str, path: str | List[ str ], model: str, instruct: str='', max_tokens: int=4096 ) -> str:
 		"""Analyze one or more local images.
 
 		Purpose:
@@ -1002,19 +1112,21 @@ class Images( Mistral ):
 			self.output_text = content if isinstance( content, str ) else ''.join(
 				block[ 'text' ] for block in content if block[ 'type' ] == 'text' )
 			return self.output_text
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Images'
 			exception.method = 'analyze( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def generate( self, prompt: str, model: str ) -> bytes:
 		"""Generate an image.
 
 		Purpose:
-			Invoke the Conversations image tool and download the first image.
+			Invoke the Conversations image tool and retain all returned images.
 
 		Args:
 			prompt (str): Instructions for the model.
@@ -1032,6 +1144,7 @@ class Images( Mistral ):
 			self.prompt = prompt
 			self.model = model
 			self.file_id = None
+			self.generated_images = [ ]
 			self.request = { 'model': self.model, 'inputs': self.prompt,
 				'tools': [ { 'type': 'image_generation' } ] }
 			self.client = self.get_client( )
@@ -1047,19 +1160,21 @@ class Images( Mistral ):
 						parts.extend( block[ 'text' ] for block in content if block[ 'type' ] == 'text' )
 			self.output_text = ''.join( parts )
 			return self.extract_image( )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Images'
 			exception.method = 'generate( self, **args ) -> bytes'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def extract_image( self ) -> bytes:
 		"""Download the generated image.
 
 		Purpose:
-			Read the first image artifact from the last conversation.
+			Download every image artifact and return the first for compatibility.
 
 		Returns:
 			bytes: Generated image bytes.
@@ -1068,6 +1183,9 @@ class Images( Mistral ):
 			Error: The response has no generated image or its download fails.
 		"""
 		try:
+			self.generated_images = [ ]
+			self.client = self.get_client( )
+			first_file_id = None
 			for output in self.response.get( 'outputs', [ ] ):
 				content = output.get( 'content' )
 				if isinstance( content, list ):
@@ -1075,20 +1193,26 @@ class Images( Mistral ):
 						if block.get( 'type' ) == 'tool_file' and \
 								block.get( 'tool' ) == 'image_generation':
 							self.file_id = block[ 'file_id' ]
-							self.client = self.get_client( )
+							if first_file_id is None:
+								first_file_id = self.file_id
 							file = self.client.files.download( file_id=self.file_id )
 							try:
-								return file.read( )
+								self.generated_images.append( file.read( ) )
 							finally:
 								file.close( )
-			raise ValueError( 'The conversation returned no generated image.' )
+			if not self.generated_images:
+				raise ValueError( 'The conversation returned no generated image.' )
+			self.file_id = first_file_id
+			return self.generated_images[ 0 ]
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Images'
 			exception.method = 'extract_image( self ) -> bytes'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def get_output_text( self ) -> str:
 		"""Read visible text.
@@ -1111,6 +1235,7 @@ class Embeddings( Mistral ):
 		text (Optional[ str | List[ str ] ]): Text or ordered inputs to embed.
 		dimensions (Optional[ int ]): Optional positive embedding width.
 		dtype (Optional[ str ]): Embedding output data type.
+		format (Optional[ str ]): Numeric response encoding.
 		request (Optional[ Dict[ str, Any ] ]): Arguments for the current SDK request.
 		response (Optional[ Dict[ str, Any ] ]): Most recent provider response.
 	"""
@@ -1118,6 +1243,7 @@ class Embeddings( Mistral ):
 	text: Optional[ str | List[ str ] ]
 	dimensions: Optional[ int ]
 	dtype: Optional[ str ]
+	format: Optional[ str ]
 	request: Optional[ Dict[ str, Any ] ]
 	response: Optional[ Dict[ str, Any ] ]
 
@@ -1138,6 +1264,7 @@ class Embeddings( Mistral ):
 		self.text = ''
 		self.dimensions = None
 		self.dtype = None
+		self.format = None
 		self.request = { }
 		self.response = { }
 
@@ -1163,7 +1290,42 @@ class Embeddings( Mistral ):
 		Returns:
 			List[ str ]: Vector output data types.
 		"""
-		return [ 'float', 'int8', 'uint8', 'binary', 'ubinary' ]
+		return [ 'float' ]
+
+	@property
+	def dimension_options( self ) -> List[ int ]:
+		"""Return supported dimension bounds.
+
+		Purpose:
+			Expose zero for the default and the Codestral Embed maximum.
+
+		Returns:
+			List[ int ]: Dimension control bounds.
+		"""
+		return [ 0, 3072 ]
+
+	def supports_dimensions( self, model: str ) -> bool:
+		"""Determine whether the selected model supports variable dimensions.
+
+		Purpose:
+			Keep fixed-dimension text embeddings separate from Codestral Embed.
+
+		Args:
+			model (str): Provider model identifier.
+
+		Returns:
+			bool: True for Codestral Embed.
+		"""
+		try:
+			throw_if( 'model', model )
+			return model.startswith( 'codestral-embed' )
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'mistral'
+			exception.cause = 'Embeddings'
+			exception.method = 'supports_dimensions( self, model: str ) -> bool'
+			Logger( ).write( exception )
+			raise exception from e
 
 	def build_request( self ) -> Dict[ str, Any ]:
 		"""Prepare embedding inputs.
@@ -1174,14 +1336,12 @@ class Embeddings( Mistral ):
 		Returns:
 			Dict[ str, Any ]: Embedding request.
 		"""
-		self.request = { 'inputs': self.text, 'model': self.model, 'output_dtype': self.dtype }
+		self.request = { 'inputs': self.text, 'model': self.model, 'output_dtype': self.dtype, 'encoding_format': self.format }
 		if self.dimensions is not None:
 			self.request[ 'output_dimension' ] = self.dimensions
 		return self.request
 
-	def create( self, text: str | List[ str ], model: str='mistral-embed',
-		dimensions: Optional[ int ]=None, dtype: str='float',
-		format: str='' ) -> List[ float ] | List[ List[ float ] ]:
+	def create( self, text: str | List[ str ], model: str='mistral-embed', dimensions: Optional[ int ]=None, dtype: str='float', format: str='' ) -> List[ float ] | List[ List[ float ] ]:
 		"""Create embeddings.
 
 		Purpose:
@@ -1192,7 +1352,7 @@ class Embeddings( Mistral ):
 			model (str): Provider model identifier. Defaults to 'mistral-embed'.
 			dimensions (Optional[ int ]): Optional positive embedding width. Defaults to None.
 			dtype (str): Embedding output data type. Defaults to 'float'.
-			format (str): Boo encoding selection; empty uses dtype.
+			format (str): Numeric response encoding; empty uses 'float'.
 
 		Returns:
 			List[ float ] | List[ List[ float ] ]: Vector or list of vectors.
@@ -1209,30 +1369,34 @@ class Embeddings( Mistral ):
 						raise TypeError( 'text requires strings.' )
 			elif not isinstance( text, str ):
 				raise TypeError( 'text requires a string or list of strings.' )
+			throw_if( 'model', model )
 			if dimensions is not None and (type( dimensions ) is not int or dimensions <= 0):
 				raise ValueError( 'dimensions must be a positive integer.' )
-			if format:
-				if dtype != 'float' and dtype != format:
-					raise ValueError( 'Conflicting vector formats.' )
-				dtype = format
-			if dtype not in self.encoding_options:
-				raise ValueError( 'Unsupported embedding data type.' )
+			if dimensions and (not self.supports_dimensions( model ) or dimensions > 3072):
+				raise ValueError( 'Custom dimensions are supported by Codestral Embed up to 3072.' )
+			if format and format not in self.encoding_options:
+				raise ValueError( 'Boo requires the numeric float encoding.' )
+			if dtype not in ( 'float', 'int8', 'uint8' ) or (dtype != 'float' and not model.startswith( 'codestral-embed' )):
+				raise ValueError( 'Use float embeddings or supported unpacked Codestral data types.' )
 			self.text = text
 			self.model = model
 			self.dimensions = dimensions
 			self.dtype = dtype
+			self.format = format or 'float'
 			self.build_request( )
 			self.client = self.get_client( )
 			self.response = self.client.embeddings.create( **self.request ).model_dump( mode='json' )
 			vectors = self.extract_embeddings( )
 			return vectors[ 0 ] if isinstance( self.text, str ) else vectors
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Embeddings'
 			exception.method = 'create( self, **args ) -> List[ float ] | List[ List[ float ] ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def extract_embeddings( self ) -> List[ List[ float ] ]:
 		"""Read embedding vectors.
@@ -1357,16 +1521,17 @@ class TTS( Mistral ):
 					break
 				page = voices_api.search( page_token=cursor )
 			return voices
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'TTS'
 			exception.method = 'list_voices( self ) -> List[ str ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
-	def create_speech( self, text: str, model: str, voice: str, format: str='mp3', 
-		file_path: str='' ) -> bytes:
+	def create_speech( self, text: str, model: str, voice: str, format: str='mp3', file_path: str='' ) -> bytes:
 		"""Synthesize speech.
 
 		Purpose:
@@ -1398,19 +1563,21 @@ class TTS( Mistral ):
 			self.file_path = file_path
 			self.client = self.get_client( )
 			self.response = self.client.audio.speech.complete( input=self.text, model=self.model,
-				voice_id=self.voice, response_format=self.format, 
+				voice_id=self.voice, response_format=self.format,
 				stream=False ).model_dump( mode='json' )
 			audio = self.extract_audio( )
 			if self.file_path:
 				Path( self.file_path ).write_bytes( audio )
 			return audio
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'TTS'
 			exception.method = 'create_speech( self, **args ) -> bytes'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def extract_audio( self ) -> bytes:
 		"""Decode the last speech response.
@@ -1426,13 +1593,15 @@ class TTS( Mistral ):
 		"""
 		try:
 			return base64.b64decode( self.response[ 'audio_data' ], validate=True )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'TTS'
 			exception.method = 'extract_audio( self ) -> bytes'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 class Transcription( Mistral ):
 	"""Transcribe local audio.
@@ -1521,18 +1690,20 @@ class Transcription( Mistral ):
 		"""
 		try:
 			source = Path( self.path )
-			self.request = { 'model': self.model, 
+			self.request = { 'model': self.model,
 				'file': { 'file_name': source.name, 'content': source.read_bytes( ) } }
 			if self.language:
 				self.request[ 'language' ] = self.language
 			return self.request
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Transcription'
 			exception.method = 'build_request( self ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def transcribe( self, path: str, model: str, language: str='' ) -> str:
 		"""Transcribe an audio recording.
@@ -1561,16 +1732,18 @@ class Transcription( Mistral ):
 			self.language = language
 			self.build_request( )
 			self.client = self.get_client( )
-			self.response = self.client.audio.transcriptions.complete( 
+			self.response = self.client.audio.transcriptions.complete(
 				**self.request ).model_dump( mode='json' )
 			return self.response[ 'text' ]
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Transcription'
 			exception.method = 'transcribe( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def transcribe_stream( self, path: str, model: str, language: str='' ) -> Iterator[ str ]:
 		"""Stream transcription.
@@ -1609,13 +1782,15 @@ class Transcription( Mistral ):
 						self.response = event.data.model_dump( mode='json' )
 					elif event.event == 'error':
 						raise RuntimeError( 'Transcription stream failed.' )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Transcription'
 			exception.method = 'transcribe_stream( self, **args ) -> Iterator[ str ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def get_result( self ) -> Dict[ str, Any ]:
 		"""Read transcription metadata.
@@ -1725,18 +1900,20 @@ class Files( Mistral ):
 			self.path = path
 			self.purpose = purpose
 			source = Path( self.path )
-			self.request = { 'file': { 'file_name': source.name, 
+			self.request = { 'file': { 'file_name': source.name,
 				'content': source.read_bytes( ) }, 'purpose': self.purpose }
 			self.client = self.get_client( )
 			self.result = self.client.files.upload( **self.request ).model_dump( mode='json' )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'upload( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def list( self, page: int=0, page_size: int=100 ) -> Dict[ str, Any ]:
 		"""List files.
@@ -1762,16 +1939,18 @@ class Files( Mistral ):
 			self.page = page
 			self.page_size = page_size
 			self.client = self.get_client( )
-			self.result = self.client.files.list( page=self.page, 
+			self.result = self.client.files.list( page=self.page,
 				page_size=self.page_size ).model_dump( mode='json' )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'list( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def retrieve( self, file_id: str ) -> Dict[ str, Any ]:
 		"""Retrieve a file.
@@ -1794,13 +1973,15 @@ class Files( Mistral ):
 			self.client = self.get_client( )
 			self.result = self.client.files.retrieve( file_id=self.file_id ).model_dump( mode='json' )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def delete( self, file_id: str ) -> Dict[ str, Any ]:
 		"""Delete a file.
@@ -1823,13 +2004,15 @@ class Files( Mistral ):
 			self.client = self.get_client( )
 			self.result = self.client.files.delete( file_id=self.file_id ).model_dump( mode='json' )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'delete( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def download( self, file_id: str ) -> bytes:
 		"""Download a file.
@@ -1855,13 +2038,15 @@ class Files( Mistral ):
 				return file.read( )
 			finally:
 				file.close( )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'download( self, **args ) -> bytes'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def get_signed_url( self, file_id: str, expiry: int=24 ) -> str:
 		"""Request temporary file access.
@@ -1887,13 +2072,15 @@ class Files( Mistral ):
 			self.expiry = expiry
 			self.client = self.get_client( )
 			return self.client.files.get_signed_url( file_id=self.file_id, expiry=self.expiry ).url
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'get_signed_url( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def extract( self, file_id: str ) -> str:
 		"""Extract uploaded document text.
@@ -1915,13 +2102,15 @@ class Files( Mistral ):
 			ocr.client = self.client
 			ocr.process( self.file_id )
 			return ocr.extract_text( )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'extract( self, file_id: str ) -> str'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def build_document_block( self ) -> Dict[ str, Any ]:
 		"""Reference a document.
@@ -1939,13 +2128,15 @@ class Files( Mistral ):
 			self.client = self.get_client( )
 			url = self.client.files.get_signed_url( file_id=self.file_id ).url
 			return { 'type': 'document_url', 'document_url': url }
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'build_document_block( self ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def answer( self ) -> str:
 		"""Answer a document question.
@@ -1970,16 +2161,18 @@ class Files( Mistral ):
 			self.client = self.get_client( )
 			self.response = self.client.chat.complete( **self.request ).model_dump( mode='json' )
 			content = self.response[ 'choices' ][ 0 ][ 'message' ][ 'content' ] or ''
-			self.output_text = content if isinstance( content, str ) else ''.join( 
+			self.output_text = content if isinstance( content, str ) else ''.join(
 				block[ 'text' ] for block in content if block[ 'type' ] == 'text' )
 			return self.output_text
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'answer( self ) -> str'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def summarize( self, file_id: str, model: str, max_tokens: int=4096 ) -> str:
 		"""Summarize a document.
@@ -2009,13 +2202,15 @@ class Files( Mistral ):
 			self.file_ids = [ self.file_id ]
 			self.prompt = 'Summarize the selected document.'
 			return self.answer( )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'summarize( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def search( self, file_id: str, query: str, model: str, max_tokens: int=4096 ) -> str:
 		"""Query a document.
@@ -2048,13 +2243,15 @@ class Files( Mistral ):
 			self.file_ids = [ self.file_id ]
 			self.prompt = self.query
 			return self.answer( )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'search( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def survey( self, file_ids: List[ str ], prompt: str, model: str, max_tokens: int=4096 ) -> str:
 		"""Survey multiple documents.
@@ -2091,13 +2288,15 @@ class Files( Mistral ):
 			self.model = model
 			self.max_tokens = max_tokens
 			return self.answer( )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
 			exception.method = 'survey( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 class OCR( Mistral ):
 	"""Process uploaded documents.
@@ -2154,8 +2353,7 @@ class OCR( Mistral ):
 		"""
 		return [ 'mistral-ocr-latest' ]
 
-	def process( self, file_id: str, model: str='mistral-ocr-latest', include_images: bool=False,
-		table_format: str='markdown', schema: Optional[ Dict[ str, Any ] ]=None ) -> Dict[ str, Any ]:
+	def process( self, file_id: str, model: str='mistral-ocr-latest', include_images: bool=False, table_format: str='markdown', schema: Optional[ Dict[ str, Any ] ]=None ) -> Dict[ str, Any ]:
 		"""Run optical character recognition.
 
 		Purpose:
@@ -2196,13 +2394,15 @@ class OCR( Mistral ):
 			self.client = self.get_client( )
 			self.response = self.client.ocr.process( **self.request ).model_dump( mode='json' )
 			return self.response
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'OCR'
 			exception.method = 'process( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def get_pages( self ) -> List[ Dict[ str, Any ] ]:
 		"""Read OCR pages.
@@ -2349,13 +2549,15 @@ class Libraries( Mistral ):
 			self.result = self.client.beta.libraries.create( name=self.name,
 				description=self.description ).model_dump( mode='json' )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'create( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def list( self, page_token: str='', page_size: int=100 ) -> Dict[ str, Any ]:
 		"""List libraries.
@@ -2388,13 +2590,15 @@ class Libraries( Mistral ):
 			self.client = self.get_client( )
 			self.result = self.client.beta.libraries.list( **self.request ).model_dump( mode='json' )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'list( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def retrieve( self, library_id: str ) -> Dict[ str, Any ]:
 		"""Retrieve a library.
@@ -2417,13 +2621,15 @@ class Libraries( Mistral ):
 			self.client = self.get_client( )
 			self.result = self.client.beta.libraries.get( library_id=self.library_id ).model_dump( mode='json' )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'retrieve( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def update( self, library_id: str, name: str, description: str ) -> Dict[ str, Any ]:
 		"""Update a library.
@@ -2453,13 +2659,15 @@ class Libraries( Mistral ):
 			self.result = self.client.beta.libraries.update( library_id=self.library_id,
 				name=self.name, description=self.description ).model_dump( mode='json' )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'update( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def delete( self, library_id: str ) -> Dict[ str, Any ]:
 		"""Delete a library.
@@ -2483,13 +2691,15 @@ class Libraries( Mistral ):
 			result = self.client.beta.libraries.delete( library_id=self.library_id )
 			self.result = result.model_dump( mode='json' ) if result is not None else { }
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'delete( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def list_documents( self, library_id: str, page: int=0, page_size: int=100 ) -> Dict[ str, Any ]:
 		"""List indexed documents.
@@ -2521,13 +2731,15 @@ class Libraries( Mistral ):
 			self.result = self.client.beta.libraries.documents.list( library_id=self.library_id,
 				page=self.page, page_size=self.page_size ).model_dump( mode='json' )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'list_documents( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def retrieve_document( self, library_id: str, document_id: str ) -> Dict[ str, Any ]:
 		"""Retrieve a library document.
@@ -2554,13 +2766,15 @@ class Libraries( Mistral ):
 			self.result = self.client.beta.libraries.documents.get( library_id=self.library_id,
 				document_id=self.document_id ).model_dump( mode='json' )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'retrieve_document( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def delete_document( self, library_id: str, document_id: str ) -> bool:
 		"""Delete a library document.
@@ -2587,13 +2801,15 @@ class Libraries( Mistral ):
 			self.client.beta.libraries.documents.delete( library_id=self.library_id,
 				document_id=self.document_id )
 			return True
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'delete_document( self, **args ) -> bool'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def add_document( self, library_id: str, path: str ) -> Dict[ str, Any ]:
 		"""Upload a library document.
@@ -2623,13 +2839,15 @@ class Libraries( Mistral ):
 			self.result = self.client.beta.libraries.documents.upload(
 				**self.request ).model_dump( mode='json' )
 			return self.result
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'add_document( self, **args ) -> Dict[ str, Any ]'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def answer( self ) -> str:
 		"""Query indexed documents.
@@ -2659,13 +2877,15 @@ class Libraries( Mistral ):
 						parts.extend( block[ 'text' ] for block in content if block[ 'type' ] == 'text' )
 			self.output_text = ''.join( parts )
 			return self.output_text
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'answer( self ) -> str'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def search( self, library_id: str, query: str, model: str ) -> str:
 		"""Search one library.
@@ -2693,13 +2913,15 @@ class Libraries( Mistral ):
 			self.model = model
 			self.library_ids = [ self.library_id ]
 			return self.answer( )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'search( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 	def survey( self, library_ids: List[ str ], query: str, model: str ) -> str:
 		"""Survey multiple libraries.
@@ -2732,10 +2954,12 @@ class Libraries( Mistral ):
 			self.query = query
 			self.model = model
 			return self.answer( )
+		except Error:
+			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Libraries'
 			exception.method = 'survey( self, **args ) -> str'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e

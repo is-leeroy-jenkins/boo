@@ -579,47 +579,9 @@ Boo uses a provider-aware layered Streamlit architecture:
 | Retrieval Layer             | PyMuPDF extraction, `sentence-transformers`, `sqlite-vec`, chunking, and cosine similarity fallback                                                                                   |
 | Utility Layer               | Token counting, file saving, storage-object normalization, markdown/XML conversion, usage tracking, error handling, and display-safe table rendering                                  |
 
-Architecture diagram:
+Architecture infographic:
 
-```text
-┌──────────────────────────────────────────────┐
-│                 Boo Streamlit App            │
-│                                              │
-│  Provider: GPT | Gemini | Grok | Claude | Mistral │
-│                                              │
-│  Modes: Text | Images | Audio | Embedding    │
-│  Document Q&A | Files | Vector Stores        │
-│  File Search Stores | Google Cloud Buckets   │
-│  Prompt Engineering | Export | Data Mgmt     │
-└──────────────────────┬───────────────────────┘
-                       │
-                       ▼
-┌──────────────────────────────────────────────┐
-│            Provider Dispatch Layer           │
-│                                              │
-│  gpt.py | gemini.py | grok.py                │
-│  claude.py | mistral.py                      │
-│  Chat | Images | Embeddings | TTS            │
-│  Transcription | Translation | Files         │
-│  VectorStores | FileSearch | CloudBuckets    │
-└──────────────────────┬───────────────────────┘
-                       │
-                       ▼
-┌──────────────────────────────────────────────┐
-│             Configuration + State            │
-│                                              │
-│  config.py | environment variables           │
-│  Streamlit session state                     │
-└──────────────────────┬───────────────────────┘
-                       │
-                       ▼
-┌──────────────────────────────────────────────┐
-│              SQLite Persistence              │
-│                                              │
-│  chat_history | embeddings | Prompts         │
-│  imported data tables                        │
-└──────────────────────────────────────────────┘
-```
+![Boo provider-aware architecture infographic](resources/images/boo-architecture.svg)
 
 ## 💻 Capabilities
 

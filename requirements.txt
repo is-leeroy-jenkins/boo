@@ -10,7 +10,7 @@ typing_extensions>=4.11,<5
 PyMuPDF
 httpx>=0.28.1
 reportlab>=4.0.8
-sentence-transformers==2.7.0
+sentence-transformers==6.3.0
 tiktoken
 transformers>=5.25.0
 xai-sdk

@@ -1,4 +1,4 @@
-###### Boo
+###### boo
 
 <img src="https://github.com/is-leeroy-jenkins/Boo/blob/main/resources/images/boo_project.png" width="800" height="200"/>
 

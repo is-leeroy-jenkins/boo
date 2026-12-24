@@ -36,7 +36,7 @@ A typical Boo repository uses the following configuration files:
 
 ## Provider Credentials
 
-Boo supports provider-backed workflows through OpenAI GPT, Google Gemini, and xAI Grok wrappers.
+Boo supports provider-backed workflows through OpenAI GPT, Google Gemini, xAI Grok, Anthropic Claude and Mistral wrappers.
 Each provider should have its own credential variable.
 
 | Provider       | Environment Variable | Typical Use                                                          |
@@ -44,6 +44,8 @@ Each provider should have its own credential variable.
 | OpenAI         | `OPENAI_API_KEY`     | GPT chat, image, audio, embeddings, files, and vector stores.        |
 | Google Gemini  | `GEMINI_API_KEY`     | Gemini text, image, file, and grounded generation workflows.         |
 | xAI Grok       | `XAI_API_KEY`        | Grok chat, image, embeddings, files, and vector-store workflows.     |
+| Anthropic Claude | `ANTHROPIC_API_KEY` | Text, image analysis, document Q&A and Files. |
+| Mistral | `MISTRAL_API_KEY` | Text, images, audio, embeddings, Files/OCR and Libraries. |
 | xAI Management | `XAI_MANAGEMENT_KEY` | Optional management or administrative xAI workflows, if implemented. |
 
 For PowerShell development, set keys before launching Streamlit:
@@ -52,6 +54,8 @@ For PowerShell development, set keys before launching Streamlit:
 $env:OPENAI_API_KEY = "your-openai-api-key"
 $env:GEMINI_API_KEY = "your-gemini-api-key"
 $env:XAI_API_KEY = "your-xai-api-key"
+$env:ANTHROPIC_API_KEY = "your-anthropic-api-key"
+$env:MISTRAL_API_KEY = "your-mistral-api-key"
 $env:XAI_MANAGEMENT_KEY = "your-xai-management-key"
 ```
 

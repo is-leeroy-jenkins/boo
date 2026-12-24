@@ -100,6 +100,8 @@ Provider modules imported by the application include:
 | GPT      | `gpt.py`    | OpenAI text, image, audio, embedding, file, and vector-store workflows        |
 | Gemini   | `gemini.py` | Gemini text, image, audio, embedding, file-search, and Google Cloud workflows |
 | Grok     | `grok.py`   | xAI Grok text, image, collection, and provider-supported workflows            |
+| Claude   | `claude.py` | Anthropic text, image analysis, document Q&A and Files workflows |
+| Mistral  | `mistral.py` | Text, images, audio, embeddings, document Q&A, Files/OCR and Libraries |
 
 The app initializes provider API keys, Google service keys, cloud settings, session-state defaults,
 provider-wrapper aliases, chat history, prompt records, embedding tables, and imported data tables.
@@ -108,7 +110,7 @@ It then dispatches each mode through shared wrapper names such as `Chat`, `Image
 
 ## ✨ Features
 
-* **Provider-aware interface** for GPT, Gemini, and Grok workflows.
+* **Provider-aware interface** for GPT, Gemini, Grok, Claude, and Mistral workflows.
 * **Dynamic mode filtering** so unsupported provider/mode combinations are hidden or blocked.
 * **Text generation controls** for model, reasoning, modalities, media resolution, response count,
   temperature, Top-P, Top-K, frequency penalty, presence penalty, tools, include fields, tool choice,
@@ -146,6 +148,7 @@ It then dispatches each mode through shared wrapper names such as `Chat`, `Image
 | `Audio`                | Text-to-speech, audio transcription, audio translation, uploaded audio processing, recording, and playback.                                      |
 | `Embedding`            | Text normalization, chunking, embedding generation, metrics, usage, and vector inspection.                                                       |
 | `Document Q&A`         | Upload and process documents, retrieve relevant chunks, and ask document-grounded questions.                                                     |
+| `Libraries`            | Manage Mistral document indexes, check document processing status and query one or more libraries. |
 | `Files`                | Manage provider file upload, retrieval, listing, metadata, and deletion workflows.                                                               |
 | `Vector Stores`        | Create, retrieve, delete, batch, upload, and attach files to provider vector stores or collection-like storage.                                  |
 | `File Search Stores`   | Manage Gemini file-search stores and upload supported files.                                                                                     |
@@ -391,7 +394,9 @@ Audio controls include:
 
 ## 🔢 Embeddings
 
-The `Embedding` mode supports provider embedding workflows.
+The `Embeddings` mode supports provider embedding workflows. Mistral supports
+`mistral-embed` and `codestral-embed` with numeric float encoding; custom dimensions and
+unpacked integer data types are available for Codestral Embed only.
 
 Embedding controls include:
 
@@ -407,6 +412,28 @@ Embedding controls include:
 * Chunk inspection.
 * Usage metadata display.
 * Data editor rendering for embedding vectors.
+
+## Claude and Mistral
+
+Set `ANTHROPIC_API_KEY` or `MISTRAL_API_KEY` in the environment before launching Boo.
+The sidebar exposes provider-specific modes without adding unsupported operations.
+
+| Mode | Claude | Mistral |
+| --- | --- | --- |
+| Text and Document Q&A | Supported | Supported |
+| Image analysis | Supported | Supported |
+| Image generation | — | Supported |
+| Speech synthesis and transcription | — | Supported |
+| Embeddings | — | Supported |
+| Files | Supported | Supported, including OCR extraction |
+| Libraries | — | Supported |
+
+Files supports upload, list, metadata, deletion, extraction, questions, summaries and surveys.
+Claude extraction is model-generated transcription; only downloadable Claude artifacts can be
+downloaded. Mistral extraction uses OCR and its Files API supports downloading originals.
+Mistral Libraries is a separate indexed-document workflow rather than an OpenAI vector store.
+Create or select a library, upload a document, check indexing status, then query one or more
+libraries with grounding references and usage. See the [user guide](docs/user-guide.md).
 
 ## 📓 Document Q&A
 

@@ -47,6 +47,8 @@ app.py
 | `gpt.py`                       | OpenAI provider wrapper      | Encapsulates GPT text, images, audio, embeddings, files, vector stores, and assistant workflows. |
 | `gemini.py`                    | Gemini provider wrapper      | Encapsulates Gemini text, multimodal, file, and grounded-generation workflows.                   |
 | `grok.py`                      | Grok provider wrapper        | Encapsulates xAI Grok text, image-capable, file, embedding, and vector-store workflows.          |
+| `claude.py` | Anthropic wrapper | Chat, image analysis and provider Files. |
+| `mistral.py` | Mistral wrapper | Chat, images, audio, embeddings, Files/OCR and indexed document Libraries. |
 | `config.py`                    | Configuration boundary       | Centralizes API keys, model names, feature flags, local paths, and constants.                    |
 | `booger.py` or logging helpers | Error handling               | Normalizes exception capture, metadata assignment, and user/developer-facing logging.            |
 | `docs/`                        | Documentation source         | Stores MkDocs Markdown pages and API reference pages.                                            |

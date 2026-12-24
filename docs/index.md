@@ -55,6 +55,8 @@ The primary provider modules are:
 | `gpt.py` | OpenAI | Text, images, audio, embeddings, files, vector stores, and assistant workflows. |
 | `gemini.py` | Google Gemini | Text, multimodal generation, files, and Gemini-specific grounded workflows. |
 | `grok.py` | xAI Grok | Text, image-capable workflows, embeddings where supported, files, and vector stores. |
+| `claude.py` | Anthropic Claude | Text, image analysis, document Q&A and Files. |
+| `mistral.py` | Mistral | Text, images, audio, embeddings, Files/OCR and Libraries. |
 | `app.py` | Streamlit | Page layout, session state, provider selection, workflow routing, and display logic. |
 
 ## Documentation Generation

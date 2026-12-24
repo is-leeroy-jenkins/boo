@@ -131,7 +131,7 @@ class Claude( ):
 			exception.cause = 'Claude'
 			exception.method = 'get_client( self ) -> Anthropic'
 			Logger( ).write( exception )
-			raise exception
+			raise exception from e
 
 class Chat( Claude ):
 	"""Generate text and retain structured provider results.

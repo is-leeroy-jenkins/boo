@@ -557,7 +557,7 @@ def test_application_scope( ) -> None:
 
 
 def test_provider_configuration( ) -> None:
-	"""Keep configuration choices aligned with provider classes without activating the UI."""
+	"""Keep configuration choices aligned with provider classes and staged UI activation."""
 	import config as cfg
 	assert cfg.CLAUDE_GENERATION == cfg.CLAUDE_EDITING == cfg.MISTRAL_EDITING == [ ]
 	assert 'Audio' not in cfg.CLAUDE_MODES and 'Embeddings' not in cfg.CLAUDE_MODES
@@ -567,7 +567,7 @@ def test_provider_configuration( ) -> None:
 			assert mode in cfg.CLASS_MODE_MAP[ provider ]
 			for name in names if isinstance( names, list ) else [ names ]:
 				assert name in vars( module )
-		assert provider not in cfg.PROVIDERS
+		assert provider in cfg.PROVIDERS
 	assert mistral.TTS( ).model_options == cfg.MISTRAL_TTS
 	assert mistral.Transcription( ).model_options == cfg.MISTRAL_TRANSCRIPTION
 	assert mistral.OCR( ).model_options == cfg.MISTRAL_OCR
@@ -671,3 +671,142 @@ def test_library_grounding( transport: tuple ) -> None:
 	assert request[ 'instructions' ] == 'Cite sources'
 	assert wrapper.get_sources( )[ 0 ][ 'title' ] == 'source.pdf'
 	assert wrapper.get_usage( )[ 'total_tokens' ] == 3
+
+
+@pytest.fixture
+def ui( ) -> dict:
+	"""Execute the actual UI request functions without starting Streamlit."""
+	import ast
+	import __future__
+	from types import SimpleNamespace
+	from unittest.mock import Mock
+	import config as cfg
+
+	names = { 'throw_if', 'get_provider_name', 'get_provider_module', 'provider_has_class',
+		'get_mode_classes', 'provider_supports_mode', 'get_raw_provider_modes', 'normalize_mode_name',
+		'normalize_mode_list', 'get_supported_provider_modes', 'switch_provider',
+		'build_native_chat_kwargs', 'build_claude_text_kwargs', 'build_mistral_text_kwargs',
+		'run_document_query', 'parse_docqna_list', 'get_provider_image_models',
+		'get_selected_image_model', 'validate_image_request', 'run_image_generation',
+		'run_image_analysis', 'audio_has_method', 'get_audio_task_options',
+		'get_audio_task_instance', 'get_audio_options', 'get_audio_voice_options',
+		'get_audio_format_options', 'run_audio_transcription', 'run_audio_tts',
+		'normalize_audio_text_result', 'normalize_audio_bytes_result', 'update_audio_usage' }
+	path = Path( __file__ ).resolve( ).parents[ 1 ] / 'app.py'
+	tree = ast.parse( path.read_text( encoding='utf-8' ) )
+	functions = [ node for node in ast.walk( tree )
+		if isinstance( node, ast.FunctionDef ) and node.name in names ]
+	assert { node.name for node in functions } == names
+	assert len( functions ) == len( names )
+	namespace = { 'st': SimpleNamespace( session_state={ }, empty=Mock( ) ), 'cfg': cfg,
+		'claude': claude, 'mistral': mistral, 'gpt': None, 'gemini': None, 'grok': None,
+		'json': json, 'Error': Error, 'Logger': claude.Logger,
+		'update_token_counters': Mock( ), 'build_document_user_input': Mock( return_value='Retrieved document: body' ) }
+	exec( compile( ast.Module( body=functions, type_ignores=[ ] ), str( path ), 'exec',
+		flags=__future__.annotations.compiler_flag ), namespace )
+	return namespace
+
+
+def test_ui_provider_modes_and_state( ui: dict ) -> None:
+	"""Show only implemented modes and isolate provider-owned conversation state."""
+	cfg = ui[ 'cfg' ]
+	for provider in ( 'GPT', 'Gemini', 'Grok' ):
+		assert ui[ 'get_supported_provider_modes' ]( provider ) == ui[ 'normalize_mode_list' ]( ui[ 'get_raw_provider_modes' ]( provider ) )
+	for provider in ( 'Claude', 'Mistral' ):
+		expected = [ mode for mode in cfg.CLASS_MODE_MAP[ provider ] if mode not in cfg.PROVIDER_PENDING_MODES[ provider ] ]
+		assert ui[ 'get_supported_provider_modes' ]( provider ) == expected
+	assert not ui[ 'provider_supports_mode' ]( 'Claude', 'Audio' )
+	assert ui[ 'provider_supports_mode' ]( 'Mistral', 'Audio' )
+	state = ui[ 'st' ].session_state
+	state.update( { 'provider': 'Claude', 'active_provider': 'GPT', 'provider_state': { },
+		'text_messages': [ 'old' ], 'text_previous_response_id': 'gpt-id',
+		'docqna_top_k': 60, 'docqna_active_docs': [ 'local' ] } )
+	ui[ 'switch_provider' ]( )
+	assert 'text_messages' not in state and 'text_previous_response_id' not in state
+	assert 'docqna_top_k' not in state and state[ 'docqna_active_docs' ] == [ 'local' ]
+	state[ 'text_messages' ] = [ 'claude' ]
+	state[ 'provider' ] = 'GPT'
+	ui[ 'switch_provider' ]( )
+	assert state[ 'text_messages' ] == [ 'old' ] and state[ 'text_previous_response_id' ] == 'gpt-id'
+
+
+@pytest.mark.parametrize( 'provider,module', [ ( 'Claude', claude ), ( 'Mistral', mistral ) ] )
+def test_ui_text_and_document( ui: dict, transport: tuple, provider: str, module: object ) -> None:
+	"""Send Text and locally grounded Document Q&A through real SDK serialization."""
+	anthropic, client, calls, replies = transport
+	wrapper = module.Chat( )
+	wrapper.client = anthropic if provider == 'Claude' else client
+	ui[ 'provider_name' ] = provider
+	ui[ 'docqna' ] = wrapper
+	state = ui[ 'st' ].session_state
+	state.update( { 'text_model': 'test', 'text_max_tokens': 1024, 'text_system_instructions': 'brief',
+		'docqna_model': 'test', 'docqna_top_k': 6, 'docqna_active_docs': [ 'local' ],
+		'docqna_context': [ ], 'docqna_max_tokens': 1024 } )
+	reply = CLAUDE_MESSAGE if provider == 'Claude' else MISTRAL_MESSAGE
+	replies.extend( [ reply, reply ] )
+	request = ui[ f'build_{provider.lower( )}_text_kwargs' ]( 'hello', [ ] )
+	assert wrapper.generate_text( **request ) == 'answer'
+	assert ui[ 'run_document_query' ]( 'question' ) == 'answer'
+	assert 'Retrieved document: body' in calls[ -1 ].content.decode( )
+	ui[ 'build_document_user_input' ].assert_called_once_with( 'question', k=6 )
+	assert state[ 'docqna_answer' ] == 'answer'
+	state.update( { 'text_response_format': 'json_schema', 'text_json_schema': '[ ]' } )
+	with pytest.raises( ValueError ):
+		ui[ f'build_{provider.lower( )}_text_kwargs' ]( 'hello', [ ] )
+
+
+def test_ui_mistral_builtin_tool_request( ui: dict ) -> None:
+	"""Do not send Chat-only parallel-tool flags to Conversations."""
+	ui[ 'st' ].session_state.update( { 'text_model': 'test', 'text_tools': [ 'web_search' ],
+		'text_parallel_tools': True } )
+	request = ui[ 'build_mistral_text_kwargs' ]( 'search', [ ] )
+	assert request[ 'tools' ] == [ 'web_search' ]
+	assert 'parallel_tool_calls' not in request
+
+
+@pytest.mark.parametrize( 'provider,module', [ ( 'Claude', claude ), ( 'Mistral', mistral ) ] )
+def test_ui_images( ui: dict, transport: tuple, tmp_path: Path, provider: str, module: object ) -> None:
+	"""Route supported image operations through native wrappers and reject editing."""
+	anthropic, client, calls, replies = transport
+	wrapper = module.Images( )
+	wrapper.client = anthropic if provider == 'Claude' else client
+	ui.update( { 'provider_name': provider, 'image': wrapper } )
+	models = ui[ 'get_provider_image_models' ]( 'Analysis' )
+	state = ui[ 'st' ].session_state
+	state[ 'image_analysis_model' ] = models[ 0 ]
+	path = tmp_path / 'input.png'
+	path.write_bytes( b'png' )
+	replies.append( CLAUDE_MESSAGE if provider == 'Claude' else MISTRAL_MESSAGE )
+	assert ui[ 'run_image_analysis' ]( 'describe', str( path ) ) == 'answer'
+	assert ui[ 'get_provider_image_models' ]( 'Editing' ) == [ ]
+	with pytest.raises( ValueError ):
+		ui[ 'validate_image_request' ]( 'Editing', 'edit', str( path ) )
+	if provider == 'Claude':
+		with pytest.raises( ValueError ):
+			ui[ 'run_image_generation' ]( 'generate' )
+	assert len( calls ) == 1
+
+
+def test_ui_mistral_audio( ui: dict, transport: tuple, tmp_path: Path ) -> None:
+	"""Exercise Mistral's supported tasks and streamed transcription in the UI."""
+	_, client, calls, replies = transport
+	speech, transcriber = mistral.TTS( ), mistral.Transcription( )
+	speech.client = transcriber.client = client
+	ui.update( { 'provider_name': 'Mistral', 'tts': speech, 'transcriber': transcriber, 'translator': None } )
+	assert ui[ 'get_audio_task_options' ]( ) == [ 'Transcribe', 'Text-to-Speech' ]
+	state = ui[ 'st' ].session_state
+	state.update( { 'audio_model': 'test', 'audio_voice': 'voice', 'audio_response_format': 'mp3', 'audio_expressiveness': 2 } )
+	replies.append( { 'audio_data': 'YWJj' } )
+	assert ui[ 'run_audio_tts' ]( 'hello' ) == b'abc'
+	assert json.loads( calls[ 0 ].content )[ 'expressiveness' ] == 2
+	assert state[ 'audio_last_format' ] == 'mp3'
+	state.update( { 'audio_stream': True, 'audio_language': 'auto', 'audio_temperature': 0.2 } )
+	path = tmp_path / 'source.wav'
+	path.write_bytes( b'audio' )
+	result = { 'text': 'hello', 'model': 'test', 'language': 'en', 'usage': { } }
+	events = [ { 'type': 'transcription.text.delta', 'text': 'hello' }, dict( result, type='transcription.done' ) ]
+	stream = ''.join( 'event: ' + item[ 'type' ] + '\ndata: ' + json.dumps( item ) + '\n\n' for item in events )
+	replies.append( httpx2.Response( 200, text=stream, headers={ 'content-type': 'text/event-stream' } ) )
+	assert ui[ 'run_audio_transcription' ]( str( path ) ) == 'hello'
+	assert state[ 'audio_last_result' ][ 'language' ] == 'en'
+	ui[ 'st' ].empty.return_value.markdown.assert_called_with( 'hello' )

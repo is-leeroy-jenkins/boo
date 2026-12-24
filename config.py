@@ -196,7 +196,8 @@ XML_BLOCK_PATTERN = re.compile( r'<(?P<tag>[a-zA-Z0-9_:-]+)>(?P<body>.*?)</\1>',
 DB_PATH = 'stores/sqlite/datamodels/Data.db'
 ANALYST = '❓'
 BOO = '🧠'
-PROVIDERS = { 'GPT': 'gpt', 'Gemini': 'gemini', 'Grok': 'grok', }
+PROVIDERS = { 'GPT': 'gpt', 'Gemini': 'gemini', 'Grok': 'grok',
+	'Claude': 'claude', 'Mistral': 'mistral', }
 PROMPT_ID = 'pmpt_697f53f7ddc881938d81f9b9d18d6136054cd88c36f94549'
 PROMPT_VERSION = '16'
 LOCAL_AUDIO_PATH = r'stores/audio/conditions.mp3'
@@ -386,6 +387,10 @@ PROVIDER_CLASS_MAP = { 'GPT': { 'Chat': 'Chat', 'Text': 'Chat', 'Images': 'Image
 
 CLASS_MODE_MAP = { 'GPT': GPT_MODES, 'Gemini': GEMINI_MODES, 'Grok': GROK_MODES,
 	'Claude': CLAUDE_MODES, 'Mistral': MISTRAL_MODES }
+
+# Provider modes awaiting UI integration
+PROVIDER_PENDING_MODES = { 'Claude': [ 'Files' ],
+	'Mistral': [ 'Embeddings', 'Files', 'Libraries' ] }
 
 LOGO_MAP = { 'GPT': GPT_LOGO, 'Gemini': GEMINI_LOGO, 'Grok': GROK_LOGO,
 	'Claude': CLAUDE_LOGO, 'Mistral': MISTRAL_LOGO }

@@ -4407,7 +4407,22 @@ def switch_provider( ) -> None:
 		'files_retrieve_id', 'files_extract_id', 'files_delete_id', 'files_table',
 		'files_uploaded', 'files_metadata', 'files_results', 'files_messages',
 		'files_pagination_token', 'embedding_model', 'last_answer', 'last_sources',
-		'last_call_usage' ]
+		'last_call_usage', 'embedding_dimensions', 'embeddings_dimensions', 'embedding_encoding_format',
+		'embeddings_encoding_format', 'embedding_dtype', 'embedding_task_type', 'embedding_title',
+		'embedding_chunks', 'embeddings_chunks', 'embedding_vectors', 'embeddings', 'embedding_results',
+		'embedding_dataframe', 'embeddings_df', 'embedding_metrics', 'embedding_usage',
+		'files_purpose', 'files_max_tokens', 'files_temperature', 'files_top_percent', 'files_response_format',
+		'files_frequency_penalty', 'files_presence_penalty', 'files_tool_choice', 'files_tools', 'files_include',
+		'files_store', 'files_stream', 'files_question', 'files_previous_response_id', 'files_conversation_id',
+		'files_content', 'files_content_text', 'files_last_answer', 'files_delete_result', 'files_limit',
+		'files_list_page', 'files_next_page', 'files_confirm_delete', 'files_ocr_model', 'files_download_bytes',
+		'files_download_name', 'files_download_id', 'files_pending_selection', 'files_sources', 'files_usage', 'files_operation', 'files_survey_ids',
+		'libraries_model', 'libraries_max_tokens', 'libraries_system_instructions', 'libraries_rows',
+		'libraries_selected_id', 'libraries_manual_id', 'libraries_page_token', 'libraries_next_page',
+		'libraries_page_size', 'libraries_name', 'libraries_description', 'libraries_metadata',
+		'libraries_documents', 'libraries_documents_id', 'libraries_documents_page', 'libraries_document_id',
+		'libraries_document_metadata', 'libraries_manual_document_id', 'libraries_update_name', 'libraries_update_description', 'libraries_question', 'libraries_survey_ids', 'libraries_answer',
+		'libraries_sources', 'libraries_usage', 'libraries_answer_ids' ]
 	saved = st.session_state[ 'provider_state' ]
 	saved[ previous ] = { key: st.session_state[ key ] for key in keys if key in st.session_state }
 	for key in keys:
@@ -10538,7 +10553,7 @@ elif mode == 'Embeddings':
 		"""Call embeddings create.
 		
 		Purpose:
-		    Routes embedding creation to the exact GPT or Gemini wrapper contract using the
+		    Routes embedding creation to the selected provider wrapper contract using the
 		    currently selected provider controls.
 		
 		Args:
@@ -10571,6 +10586,13 @@ elif mode == 'Embeddings':
 				return embedding.create( text=input_value, model=model,
 					dimensions=int( dimensions or 0 ), task_type=task_type, title=title, )
 			
+			if provider_name == 'Mistral':
+				supports_dimensions = embedding.supports_dimensions( model )
+				return embedding.create( text=input_value, model=model,
+					dimensions=(dimensions or None) if supports_dimensions else None,
+					dtype=st.session_state.get( 'embedding_dtype', 'float' ) if supports_dimensions else 'float',
+					format='float' )
+
 			raise ValueError( f'{provider_name} does not support embedding creation.' )
 		except Exception as e:
 			exception = Error( e )
@@ -10718,7 +10740,7 @@ elif mode == 'Embeddings':
 			'embeddings_overlap_amount', 'embedding_task_type', 'embedding_title',
 			'embedding_chunks', 'embeddings_chunks', 'embedding_vectors', 'embeddings',
 			'embedding_results', 'embedding_dataframe', 'embeddings_df', 'embedding_metrics',
-			'embedding_usage', ]
+			'embedding_usage', 'embedding_dtype', ]
 		
 		for key in keys_to_clear:
 			if key in st.session_state:
@@ -10770,6 +10792,19 @@ elif mode == 'Embeddings':
 		except Exception:
 			pass
 	
+	def load_embedding_file( ) -> None:
+		'''Load uploaded text before the source widget is rendered.
+
+		Purpose:
+			Populate the source input from a selected local file.
+
+		Returns:
+			None: Updates the source input.
+		'''
+		uploaded = st.session_state.get( 'embedding_file_uploader' )
+		if uploaded is not None:
+			st.session_state[ 'embeddings_input_text' ] = uploaded.getvalue( ).decode( 'utf-8', errors='replace' )
+
 	if 'embedding_task_type' not in st.session_state:
 		st.session_state[ 'embedding_task_type' ] = ''
 	
@@ -10860,6 +10895,8 @@ elif mode == 'Embeddings':
 				model_options = get_embedding_options( embedding, 'model_options', )
 				model_options = [ str( item ) for item in model_options if str( item ).strip( ) ]
 				
+				if provider_name == 'Mistral' and st.session_state.get( 'embedding_model' ) not in model_options:
+					st.session_state[ 'embedding_model' ] = None
 				st.selectbox( label='Embedding Model', options=model_options,
 					help=('Required. Embedding model used by the selected '
 					      'provider.'), key='embedding_model', index=None, placeholder='Options', )
@@ -10876,6 +10913,10 @@ elif mode == 'Embeddings':
 						key='embedding_encoding_format',
 						help=('Optional. Format returned by the embedding '
 						      'provider.'), index=None, placeholder='Options', )
+				elif provider_name == 'Mistral':
+					st.selectbox( label='Encoding Format', options=[ 'float' ], index=0,
+						disabled=True, key='embedding_encoding_format_display' )
+					st.session_state[ 'embedding_encoding_format' ] = 'float'
 				else:
 					st.selectbox( label='Encoding Format', options=[ 'Provider Default' ], index=0,
 						disabled=True, key='embedding_encoding_format_display',
@@ -10935,6 +10976,13 @@ elif mode == 'Embeddings':
 				st.session_state[ 'embeddings_overlap_amount' ] = (
 					st.session_state.get( 'embedding_chunk_overlap', 0, ))
 			
+			if provider_name == 'Mistral':
+				dtype_options = [ 'float', 'int8', 'uint8' ] if supports_dimensions else [ 'float' ]
+				if st.session_state.get( 'embedding_dtype' ) not in dtype_options:
+					st.session_state[ 'embedding_dtype' ] = 'float'
+				st.selectbox( label='Output Data Type', options=dtype_options, key='embedding_dtype',
+					disabled=not supports_dimensions )
+
 			# --------- Gemini Task Configuration --------
 			if provider_name == 'Gemini':
 				task_c1, task_c2 = st.columns( [ 0.50, 0.50 ], border=True, gap='xxsmall', )
@@ -10960,7 +11008,7 @@ elif mode == 'Embeddings':
 					'embeddings_encoding_format', 'embedding_dimensions', 'embeddings_dimensions',
 					'embedding_chunk_size', 'embeddings_chunk_size', 'embedding_chunk_overlap',
 					'embeddings_overlap_amount', 'embedding_task_type', 'embedding_title',
-					'embedding_encoding_format_display', ]:
+					'embedding_encoding_format_display', 'embedding_dtype', ]:
 					if key in st.session_state:
 						del st.session_state[ key ]
 				
@@ -10979,19 +11027,11 @@ elif mode == 'Embeddings':
 			
 			uploaded_embedding_file = st.file_uploader( label='Upload Text File',
 				type=[ 'txt', 'md', 'csv', 'json', 'py', 'cs', 'sql', 'xml', 'html', ],
-				accept_multiple_files=False, key='embedding_file_uploader', )
+				accept_multiple_files=False, key='embedding_file_uploader', on_change=load_embedding_file, )
 			
 			if uploaded_embedding_file is not None:
-				try:
-					file_text = uploaded_embedding_file.getvalue( ).decode( 'utf-8',
-						errors='ignore', )
-					st.session_state[ 'embeddings_input_text' ] = file_text
-					st.session_state[ 'embedding_input' ] = file_text
-					st.session_state[ 'embedding_text' ] = file_text
-					st.success( f'Loaded {uploaded_embedding_file.name}.' )
-				except Exception as exc:
-					st.error( f'Could not read uploaded file: {exc}' )
-		
+				st.caption( f'Selected: {uploaded_embedding_file.name}' )
+
 		action_c1, action_c2 = st.columns( [ 0.50, 0.50 ] )
 		
 		# ----- Create Embeddings ------
@@ -11033,6 +11073,8 @@ elif mode == 'Embeddings':
 										raise ValueError( 'The provider returned no '
 										                  'embedding vectors.' )
 									
+									if len( vectors ) != len( chunks ) or any( len( vector ) != len( vectors[ 0 ] ) for vector in vectors ):
+										raise ValueError( 'Embedding output does not match the source chunks and vector dimensions.' )
 									usage = extract_embedding_usage( raw_result )
 									df_embeddings = (build_embeddings_dataframe( chunks,
 										vectors, ))
@@ -11205,6 +11247,12 @@ elif mode == 'Files':
 		st.session_state[ 'files_system_instructions' ] = ''
 		st.session_state[ 'clear_instructions' ] = False
 	
+	if provider_name in ( 'Claude', 'Mistral' ):
+		if 'files_list_page' not in st.session_state:
+			st.session_state[ 'files_list_page' ] = 0
+		if 'files_operation' not in st.session_state:
+			st.session_state[ 'files_operation' ] = 'Ask'
+
 	# ----- Files Mode Utilities -----
 	def get_files_help( name: str, fallback: str = '' ) -> str:
 		"""Get Files help.
@@ -11519,6 +11567,13 @@ elif mode == 'Files':
 			result = files.list( limit=int( st.session_state.get( 'files_limit', 100 ) or 100 ),
 				pagination_token=str(
 					st.session_state.get( 'files_pagination_token', '', ) or '' ), )
+		elif provider_name == 'Claude':
+			result = files.list( limit=st.session_state.get( 'files_limit', 100 ),
+				page=st.session_state.get( 'files_pagination_token', '' ) )
+			st.session_state[ 'files_next_page' ] = (result.get( 'last_id' ) or '') if result.get( 'has_more' ) else ''
+		elif provider_name == 'Mistral':
+			result = files.list( page=st.session_state.get( 'files_list_page', 0 ),
+				page_size=st.session_state.get( 'files_limit', 100 ) )
 		else:
 			raise ValueError( f'Unsupported Files provider: {provider_name}' )
 		
@@ -11544,6 +11599,14 @@ elif mode == 'Files':
 		Returns:
 		    Any: Provider file response.
 		"""
+		if provider_name in ( 'Claude', 'Mistral' ):
+			throw_if( 'uploaded_file', uploaded_file )
+			with tempfile.TemporaryDirectory( ) as directory:
+				path = Path( directory ) / Path( uploaded_file.name ).name
+				path.write_bytes( uploaded_file.getvalue( ) )
+				if provider_name == 'Claude':
+					return files.upload( path=str( path ) )
+				return files.upload( path=str( path ), purpose=purpose or 'ocr' )
 		path = save_uploaded_file_for_api( uploaded_file )
 		
 		if not path:
@@ -11601,6 +11664,13 @@ elif mode == 'Files':
 		if provider_name == 'GPT':
 			return files.extract( id=file_id )
 		
+		if provider_name == 'Claude':
+			model = st.session_state.get( 'files_model' )
+			throw_if( 'model', model )
+			return files.extract( file_id=file_id, model=model,
+				max_tokens=st.session_state.get( 'files_max_tokens', 0 ) or 4096 )
+		if provider_name == 'Mistral':
+			return files.extract( file_id=file_id, model=st.session_state.get( 'files_ocr_model' ) or cfg.MISTRAL_OCR[ 0 ] )
 		return files.extract( file_id=file_id )
 	
 	def delete_provider_file( file_id: str ) -> Any:
@@ -11636,9 +11706,12 @@ elif mode == 'Files':
 		Returns:
 		    str: Provider-generated answer.
 		"""
-		throw_if( 'file_id', file_id )
-		throw_if( 'prompt', prompt )
-		
+		operation = st.session_state.get( 'files_operation', 'Ask' ) if provider_name in ( 'Claude', 'Mistral' ) else 'Ask'
+		if operation != 'Survey':
+			throw_if( 'file_id', file_id )
+		if operation != 'Summarize':
+			throw_if( 'prompt', prompt )
+
 		model = str( st.session_state.get( 'files_model', '' ) or '' )
 		throw_if( 'model', model )
 		
@@ -11668,6 +11741,21 @@ elif mode == 'Files':
 				include=list( st.session_state.get( 'files_include', [ ], ) or [ ] ),
 				previous_id=str(
 					st.session_state.get( 'files_previous_response_id', '', ) or '' ), )
+		elif provider_name in ( 'Claude', 'Mistral' ):
+			max_tokens = st.session_state.get( 'files_max_tokens', 0 ) or 4096
+			instruct = st.session_state.get( 'files_system_instructions', '' )
+			operation = st.session_state.get( 'files_operation', 'Ask' )
+			if operation == 'Summarize':
+				result = files.summarize( file_id=file_id, model=model, max_tokens=max_tokens, instruct=instruct )
+			elif operation == 'Survey':
+				file_ids = st.session_state.get( 'files_survey_ids', [ ] )
+				throw_if( 'file_ids', file_ids )
+				result = files.survey( file_ids=file_ids, prompt=prompt, model=model, max_tokens=max_tokens, instruct=instruct )
+			else:
+				result = files.search( file_id=file_id, query=prompt, model=model, max_tokens=max_tokens, instruct=instruct )
+			st.session_state[ 'files_usage' ] = files.get_usage( )
+			st.session_state[ 'files_sources' ] = files.get_sources( ) if provider_name == 'Claude' else [ ]
+			update_token_counters( { 'usage': st.session_state[ 'files_usage' ] } )
 		else:
 			raise ValueError( f'Unsupported Files provider: {provider_name}' )
 		
@@ -11696,7 +11784,9 @@ elif mode == 'Files':
 		st.session_state[ 'files_results' ] = None
 		st.session_state[ 'files_content' ] = None
 		st.session_state[ 'files_content_text' ] = ''
-	
+		for key in ( 'files_download_bytes', 'files_download_name', 'files_download_id', 'files_next_page' ):
+			st.session_state.pop( key, None )
+
 	def clear_files_messages( ) -> None:
 		"""Clear Files messages.
 		
@@ -11823,9 +11913,15 @@ elif mode == 'Files':
 						[ 'assistants', 'batch', 'fine-tune', 'user_data' ], )
 					purpose_options = [ str( item ) for item in purpose_options if
 						str( item ).strip( ) ]
+					if provider_name == 'Claude':
+						purpose_options = [ ]
+						st.session_state[ 'files_purpose' ] = None
+					elif provider_name == 'Mistral':
+						purpose_options = [ 'ocr' ]
+						st.session_state[ 'files_purpose' ] = 'ocr'
 					sanitize_files_selection( 'files_purpose', purpose_options, )
 					st.selectbox( label='Purpose', options=purpose_options, key='files_purpose',
-						index=None, placeholder='Options', help='Optional provider file '
+						index=None, placeholder='Options', disabled=provider_name == 'Claude', help='Optional provider file '
 						                                        'purpose.', )
 				
 				# ----- Type ------
@@ -11846,6 +11942,11 @@ elif mode == 'Files':
 					table_rows = st.session_state.get( 'files_table', [ ], )
 					file_options = [ row.get( 'id', '' ) for row in table_rows if
 						isinstance( row, dict ) and row.get( 'id', '' ) ]
+					if provider_name in ( 'Claude', 'Mistral' ):
+						if 'files_pending_selection' in st.session_state:
+							st.session_state[ 'files_selected_id' ] = st.session_state.pop( 'files_pending_selection' )
+						if st.session_state.get( 'files_selected_id' ) not in file_options:
+							st.session_state[ 'files_selected_id' ] = None
 					sanitize_files_selection( 'files_selected_id', file_options, )
 					st.selectbox( label='Selected File', options=file_options,
 						key='files_selected_id', index=None, placeholder='Options',
@@ -11864,7 +11965,9 @@ elif mode == 'Files':
 					model_options = get_files_options( files, 'model_options', [ ], )
 					model_options = [ str( item ) for item in model_options if
 						str( item ).strip( ) ]
-					sanitize_files_selection( 'files_model', model_options, )
+					sanitize_files_selection( 'files_model', model_options, None )
+					if provider_name in ( 'Claude', 'Mistral' ) and st.session_state.get( 'files_model' ) not in model_options:
+						st.session_state[ 'files_model' ] = None
 					st.selectbox( label='Model', options=model_options, key='files_model',
 						index=None, placeholder='Options',
 						help='Provider model for file-aware operations.', )
@@ -11878,7 +11981,7 @@ elif mode == 'Files':
 				with req_c3:
 					st.slider( label='Temperature', min_value=0.0, max_value=2.0, step=0.01,
 						key='files_temperature', help=cfg.TEMPERATURE,
-						disabled=provider_name == 'GPT', )
+						disabled=provider_name in ( 'GPT', 'Claude', 'Mistral' ), )
 				
 				# ----- Format -----
 				with req_c4:
@@ -11888,7 +11991,7 @@ elif mode == 'Files':
 					sanitize_files_selection( 'files_response_format', format_options, )
 					st.selectbox( label='Response Format', options=format_options,
 						key='files_response_format', index=None, placeholder='Options',
-						help='Optional response format.', disabled=provider_name == 'GPT', )
+						help='Optional response format.', disabled=provider_name in ( 'GPT', 'Claude', 'Mistral' ), )
 				
 				req2_c1, req2_c2, req2_c3, req2_c4 = st.columns( [ 0.25, 0.25, 0.25, 0.25 ],
 					border=True, gap='xxsmall', )
@@ -11896,19 +11999,19 @@ elif mode == 'Files':
 				# ----- Top-P -----
 				with req2_c1:
 					st.slider( label='Top-P', min_value=0.0, max_value=1.0, step=0.01,
-						key='files_top_percent', help=cfg.TOP_P, disabled=provider_name == 'GPT', )
+						key='files_top_percent', help=cfg.TOP_P, disabled=provider_name in ( 'GPT', 'Claude', 'Mistral' ), )
 				
 				# ----- Frequency -----
 				with req2_c2:
 					st.slider( label='Frequency Penalty', min_value=-2.0, max_value=2.0, step=0.01,
 						key='files_frequency_penalty', help=cfg.FREQUENCY_PENALTY,
-						disabled=provider_name == 'GPT', )
+						disabled=provider_name in ( 'GPT', 'Claude', 'Mistral' ), )
 				
 				# ----- Presence -----
 				with req2_c3:
 					st.slider( label='Presence Penalty', min_value=-2.0, max_value=2.0, step=0.01,
 						key='files_presence_penalty', help=cfg.PRESENCE_PENALTY,
-						disabled=provider_name == 'GPT', )
+						disabled=provider_name in ( 'GPT', 'Claude', 'Mistral' ), )
 				
 				# ----- Choice -----
 				with req2_c4:
@@ -12049,11 +12152,17 @@ elif mode == 'Files':
 							file_id = normalize_file_id( result )
 							
 							st.session_state[ 'files_results' ] = result
-							st.session_state[ 'files_selected_id' ] = file_id
+							if provider_name in ( 'Claude', 'Mistral' ):
+								st.session_state[ 'files_table' ].extend( normalize_files_list( { 'data': [ result ] } ) )
+								st.session_state[ 'files_pending_selection' ] = file_id
+							else:
+								st.session_state[ 'files_selected_id' ] = file_id
 							st.session_state[ 'files_uploaded' ].append(
 								{ 'id': file_id, 'filename': uploaded_file.name,
 									'provider': provider_name, } )
 							st.success( f'Uploaded file: {file_id}' )
+							if provider_name in ( 'Claude', 'Mistral' ):
+								st.rerun( )
 					except Exception as exc:
 						err = Error( exc )
 						st.error( f'Upload failed: {err.info}' )
@@ -12065,6 +12174,17 @@ elif mode == 'Files':
 		
 		# ----- List -----
 		with list_tab:
+			if provider_name in ( 'Claude', 'Mistral' ):
+				page_c1, page_c2 = st.columns( [ 0.50, 0.50 ], border=True )
+				with page_c1:
+					st.number_input( label='Page Size', min_value=1, max_value=1000, key='files_limit' )
+				with page_c2:
+					if provider_name == 'Claude':
+						st.text_input( label='Page Cursor', key='files_pagination_token' )
+						if st.session_state.get( 'files_next_page' ):
+							st.caption( f"Next cursor: {st.session_state[ 'files_next_page' ]}" )
+					else:
+						st.number_input( label='Page', min_value=0, value=0, key='files_list_page' )
 			list_c1, list_c2 = st.columns( [ 0.50, 0.50 ] )
 			
 			# ----- List Button -----
@@ -12125,6 +12245,10 @@ elif mode == 'Files':
 		
 		# ----- Extract -----
 		with extract_tab:
+			if provider_name == 'Claude':
+				st.caption( 'Extract uses the selected Claude model to transcribe visible content; uploaded originals cannot ordinarily be downloaded.' )
+			elif provider_name == 'Mistral':
+				st.selectbox( label='OCR Model', options=cfg.MISTRAL_OCR, key='files_ocr_model' )
 			if not extract_supported:
 				st.info( f'{provider_name} Files wrapper does not expose '
 				         f'an extract method.' )
@@ -12173,6 +12297,21 @@ elif mode == 'Files':
 						err = Error( exc )
 						st.error( f'Extract failed: {err.info}' )
 			
+			if provider_name in ( 'Claude', 'Mistral' ):
+				if st.button( 'Retrieve Downloadable File', key='files_native_download', width='content' ):
+					try:
+						file_id = st.session_state.get( 'files_extract_id', '' )
+						throw_if( 'file_id', file_id )
+						st.session_state[ 'files_download_bytes' ] = files.download( file_id=file_id )
+						st.session_state[ 'files_download_name' ] = next( ( row.get( 'filename' ) or 'file.bin'
+							for row in st.session_state[ 'files_table' ] if row.get( 'id' ) == file_id ), 'file.bin' )
+						st.session_state[ 'files_download_id' ] = file_id
+					except Exception as exc:
+						st.session_state.pop( 'files_download_bytes', None )
+						st.error( f'Download failed: {Error( exc ).info}' )
+				if st.session_state.get( 'files_download_bytes' ) is not None and st.session_state.get( 'files_download_id' ) == st.session_state.get( 'files_extract_id' ):
+					st.download_button( 'Download Original', data=st.session_state[ 'files_download_bytes' ],
+						file_name=st.session_state.get( 'files_download_name', 'file.bin' ), mime='application/octet-stream' )
 			if st.session_state.get( 'files_content_text' ):
 				st.text_area( label='Extracted Content',
 					value=st.session_state.get( 'files_content_text', '', ), height=300,
@@ -12188,6 +12327,12 @@ elif mode == 'Files':
 		
 		# ----- Ask ------
 		with ask_tab:
+			operation = 'Ask'
+			if provider_name in ( 'Claude', 'Mistral' ):
+				operation = st.selectbox( label='Operation', options=[ 'Ask', 'Summarize', 'Survey' ], key='files_operation' )
+				if operation == 'Survey':
+					sanitize_files_multiselect( 'files_survey_ids', file_options )
+					st.multiselect( label='Files to Survey', options=file_options, key='files_survey_ids' )
 			if not ask_supported:
 				st.info( f'{provider_name} Files wrapper does not expose a '
 				         f'compatible file-aware search method.' )
@@ -12203,7 +12348,7 @@ elif mode == 'Files':
 				         'file-aware question.' )
 			
 			st.text_area( label='Question', key='files_question', height=120, width='stretch',
-				placeholder='Ask a question about the selected file.', )
+				placeholder='Ask a question about the selected file.', disabled=operation == 'Summarize', )
 			
 			ask_c1, ask_c2 = st.columns( [ 0.50, 0.50 ] )
 			
@@ -12217,16 +12362,16 @@ elif mode == 'Files':
 								'files_manual_id', 'files_retrieve_id', 'files_extract_id', )
 							question = st.session_state.get( 'files_question', '', ).strip( )
 							
-							if not active_file_id:
+							if not active_file_id and operation != 'Survey':
 								st.warning( 'Select or enter a file ID before '
 								            'asking a question.' )
-							elif not question:
+							elif not question and operation != 'Summarize':
 								st.warning( 'Enter a question before asking the file.' )
 							elif not st.session_state.get( 'files_model' ):
 								st.warning( 'Select a model before asking a '
 								            'file-aware question.' )
 							else:
-								append_files_message( 'user', question, )
+								append_files_message( 'user', question if operation != 'Summarize' else 'Summarize file', )
 								answer = ask_provider_file( active_file_id, question, )
 								st.session_state[ 'files_last_answer' ] = answer
 								
@@ -12248,6 +12393,11 @@ elif mode == 'Files':
 						on_click=clear_files_messages, icon='🧹', ):
 					st.rerun( )
 			
+			if provider_name in ( 'Claude', 'Mistral' ):
+				if st.session_state.get( 'files_sources' ):
+					st.json( st.session_state[ 'files_sources' ] )
+				if st.session_state.get( 'files_usage' ):
+					st.json( st.session_state[ 'files_usage' ] )
 			if st.session_state.get( 'files_last_answer' ):
 				st.download_button( label='Download Answer',
 					data=st.session_state.get( 'files_last_answer', '', ),
@@ -12286,15 +12436,295 @@ elif mode == 'Files':
 								isinstance( row, dict ) and row.get( 'id' ) != file_id ]
 							
 							if st.session_state.get( 'files_selected_id' ) == file_id:
-								st.session_state[ 'files_selected_id' ] = ''
+								if provider_name in ( 'Claude', 'Mistral' ):
+									st.session_state[ 'files_pending_selection' ] = None
+								else:
+									st.session_state[ 'files_selected_id' ] = ''
 							
 							st.success( 'File deleted.' )
+							if provider_name in ( 'Claude', 'Mistral' ):
+								st.rerun( )
 					except Exception as exc:
 						err = Error( exc )
 						st.error( f'Delete failed: {err.info}' )
 			
 			if st.session_state.get( 'files_delete_result' ):
 				st.json( st.session_state.get( 'files_delete_result' ) )
+
+# ======================================================================================
+# LIBRARIES MODE
+# ======================================================================================
+elif mode == 'Libraries':
+	provider_name = st.session_state.get( 'provider', 'GPT' )
+	if provider_name != 'Mistral':
+		st.error( 'Libraries is available only through Mistral.' )
+		st.stop( )
+	libraries = get_provider_instance( 'Libraries', provider_name )
+	state = st.session_state
+
+	def list_provider_libraries( ) -> List[ Dict[ str, Any ] ]:
+		"""List indexed document libraries.
+
+		Purpose:
+			Store provider library records and the next page cursor.
+
+		Returns:
+			List[ Dict[ str, Any ] ]: Library records for the selected page.
+		"""
+		result = libraries.list( page_token=state.get( 'libraries_page_token', '' ),
+			page_size=state.get( 'libraries_page_size', 100 ) )
+		state[ 'libraries_rows' ] = result[ 'data' ]
+		state[ 'libraries_next_page' ] = result.get( 'next_page_token' ) or ''
+		return state[ 'libraries_rows' ]
+
+	def list_library_documents( library_id: str ) -> List[ Dict[ str, Any ] ]:
+		"""List documents for an indexed library.
+
+		Purpose:
+			Store the provider's document records and processing status.
+
+		Args:
+			library_id (str): Selected library ID.
+
+		Returns:
+			List[ Dict[ str, Any ] ]: Document records for the requested page.
+		"""
+		throw_if( 'library_id', library_id )
+		result = libraries.list_documents( library_id=library_id,
+			page=state.get( 'libraries_documents_page', 0 ), page_size=state.get( 'libraries_page_size', 100 ) )
+		state[ 'libraries_documents' ] = result[ 'data' ]
+		state[ 'libraries_documents_id' ] = library_id
+		return state[ 'libraries_documents' ]
+
+	def upload_library_document( library_id: str, uploaded_file: Any ) -> Dict[ str, Any ]:
+		"""Upload a document for indexing.
+
+		Purpose:
+			Stage the selected file with its original name and remove the temporary copy.
+
+		Args:
+			library_id (str): Destination library ID.
+			uploaded_file (Any): Streamlit uploaded file.
+
+		Returns:
+			Dict[ str, Any ]: Document metadata and processing status.
+		"""
+		throw_if( 'library_id', library_id )
+		throw_if( 'uploaded_file', uploaded_file )
+		with tempfile.TemporaryDirectory( ) as directory:
+			path = Path( directory ) / Path( uploaded_file.name ).name
+			path.write_bytes( uploaded_file.getvalue( ) )
+			return libraries.add_document( library_id=library_id, path=str( path ) )
+
+	def query_provider_libraries( library_ids: List[ str ], question: str ) -> str:
+		"""Query selected indexed libraries.
+
+		Purpose:
+			Use Mistral's native library retrieval and preserve grounding metadata.
+
+		Args:
+			library_ids (List[ str ]): Library IDs to search.
+			question (str): User question.
+
+		Returns:
+			str: Provider-grounded answer.
+		"""
+		throw_if( 'library_ids', library_ids )
+		throw_if( 'question', question )
+		model = state.get( 'libraries_model' )
+		throw_if( 'model', model )
+		max_tokens = state.get( 'libraries_max_tokens', 0 )
+		instruct = state.get( 'libraries_system_instructions', '' )
+		if len( library_ids ) == 1:
+			answer = libraries.search( library_id=library_ids[ 0 ], query=question, model=model,
+				max_tokens=max_tokens, instruct=instruct )
+		else:
+			answer = libraries.survey( library_ids=library_ids, query=question, model=model,
+				max_tokens=max_tokens, instruct=instruct )
+		state[ 'libraries_answer' ] = answer
+		state[ 'libraries_answer_ids' ] = library_ids
+		state[ 'libraries_sources' ] = libraries.get_sources( )
+		state[ 'libraries_usage' ] = libraries.get_usage( )
+		update_token_counters( { 'usage': state[ 'libraries_usage' ] } )
+		return answer
+
+	# ------------------------------------------------------------------
+	# Main UI
+	# ------------------------------------------------------------------
+	left, center, right = st.columns( [ 0.05, 0.90, 0.05 ] )
+	with center:
+		st.subheader( '📚 Libraries' )
+		st.divider( )
+		with st.expander( label='Mind Controls', icon='🧠', expanded=False, width='stretch' ):
+			with st.expander( label='Library Management', icon='📂', expanded=False, width='stretch' ):
+				lib_c1, lib_c2 = st.columns( [ 0.50, 0.50 ], border=True )
+				rows = state.get( 'libraries_rows', [ ] )
+				labels = { row[ 'id' ]: row.get( 'name', row[ 'id' ] ) for row in rows }
+				if state.get( 'libraries_selected_id' ) not in labels:
+					state[ 'libraries_selected_id' ] = None
+				with lib_c1:
+					selected_id = st.selectbox( 'Selected Library', options=list( labels ),
+						format_func=lambda identifier: f'{labels[ identifier ]} ({identifier})',
+						key='libraries_selected_id', index=None )
+				with lib_c2:
+					manual_id = st.text_input( 'Manual Library ID', key='libraries_manual_id' )
+				library_id = manual_id.strip( ) or selected_id or ''
+				page_c1, page_c2 = st.columns( [ 0.50, 0.50 ], border=True )
+				with page_c1:
+					st.number_input( 'Page Size', min_value=1, value=100, key='libraries_page_size' )
+				with page_c2:
+					st.text_input( 'Page Cursor', key='libraries_page_token' )
+			with st.expander( label='Request Settings', icon='⚙️', expanded=False, width='stretch' ):
+				req_c1, req_c2 = st.columns( [ 0.50, 0.50 ], border=True )
+				with req_c1:
+					st.selectbox( 'Model', options=libraries.model_options, key='libraries_model', index=None )
+				with req_c2:
+					st.number_input( 'Max Tokens', min_value=0, step=500, key='libraries_max_tokens',
+						help='Zero uses the provider default.' )
+			with st.expander( label='System Instructions', icon='🖥️', expanded=False, width='stretch' ):
+				st.text_area( 'Enter Text', key='libraries_system_instructions', height=140 )
+		create_tab, list_tab, retrieve_tab, update_tab, docs_tab, ask_tab, delete_tab = st.tabs(
+			[ 'Create', 'List', 'Retrieve', 'Update', 'Documents', 'Ask', 'Delete' ] )
+
+		with create_tab:
+			name = st.text_input( 'Library Name', key='libraries_name' )
+			description = st.text_area( 'Description', key='libraries_description' )
+			if st.button( 'Create Library', icon='➕', key='libraries_create' ):
+				try:
+					result = libraries.create( name=name, description=description )
+					state[ 'libraries_metadata' ] = result
+					state[ 'libraries_rows' ] = [ *state.get( 'libraries_rows', [ ] ), result ]
+					st.success( f"Created library: {result[ 'id' ]}" )
+				except Exception as exc:
+					st.error( f'Create failed: {Error( exc ).info}' )
+			if state.get( 'libraries_metadata' ):
+				st.json( state[ 'libraries_metadata' ] )
+
+		with list_tab:
+			if st.button( 'List Libraries', icon='🔠', key='libraries_list' ):
+				try:
+					list_provider_libraries( )
+				except Exception as exc:
+					st.error( f'List failed: {Error( exc ).info}' )
+			if state.get( 'libraries_next_page' ):
+				st.caption( f"Next cursor: {state[ 'libraries_next_page' ]}" )
+			if state.get( 'libraries_rows' ):
+				st.data_editor( pd.DataFrame( state[ 'libraries_rows' ] ), hide_index=True,
+					disabled=True, width='stretch', key='libraries_table_view' )
+
+		with retrieve_tab:
+			if st.button( 'Retrieve Library', icon='🐕', disabled=not library_id, key='libraries_retrieve' ):
+				try:
+					state[ 'libraries_metadata' ] = libraries.retrieve( library_id=library_id )
+				except Exception as exc:
+					st.error( f'Retrieve failed: {Error( exc ).info}' )
+			metadata = state.get( 'libraries_metadata', { } )
+			if metadata.get( 'id' ) == library_id:
+				st.json( metadata )
+
+		with update_tab:
+			update_name = st.text_input( 'Library Name', key='libraries_update_name' )
+			update_description = st.text_area( 'Description', key='libraries_update_description' )
+			if st.button( 'Update Library', icon='💾', disabled=not library_id, key='libraries_update' ):
+				try:
+					result = libraries.update( library_id=library_id, name=update_name, description=update_description )
+					state[ 'libraries_metadata' ] = result
+					state[ 'libraries_rows' ] = [ result if row[ 'id' ] == library_id else row
+						for row in state.get( 'libraries_rows', [ ] ) ]
+					st.success( 'Library updated.' )
+				except Exception as exc:
+					st.error( f'Update failed: {Error( exc ).info}' )
+
+		with docs_tab:
+			st.caption( 'Uploaded documents are indexed asynchronously. List or retrieve documents to check processing status.' )
+			uploaded = st.file_uploader( 'Upload Document', key='libraries_uploader' )
+			if st.button( 'Add Document', icon='📤', disabled=not library_id or uploaded is None, key='libraries_add_document' ):
+				try:
+					result = upload_library_document( library_id, uploaded )
+					state[ 'libraries_document_metadata' ] = result
+					st.success( 'Document submitted for indexing.' )
+				except Exception as exc:
+					st.error( f'Upload failed: {Error( exc ).info}' )
+			st.number_input( 'Document Page', min_value=0, key='libraries_documents_page' )
+			if st.button( 'List Documents', icon='🔠', disabled=not library_id, key='libraries_list_documents' ):
+				try:
+					list_library_documents( library_id )
+				except Exception as exc:
+					st.error( f'List failed: {Error( exc ).info}' )
+			docs = state.get( 'libraries_documents', [ ] ) if state.get( 'libraries_documents_id' ) == library_id else [ ]
+			if docs:
+				st.data_editor( pd.DataFrame( docs ), hide_index=True, disabled=True, width='stretch',
+					key='libraries_documents_view' )
+			document_options = [ row[ 'id' ] for row in docs ]
+			if state.get( 'libraries_document_id' ) not in document_options:
+				state[ 'libraries_document_id' ] = None
+			doc_c1, doc_c2 = st.columns( [ 0.50, 0.50 ], border=True )
+			with doc_c1:
+				selected_doc = st.selectbox( 'Selected Document', options=document_options,
+					key='libraries_document_id', index=None )
+			with doc_c2:
+				manual_doc = st.text_input( 'Manual Document ID', key='libraries_manual_document_id' )
+			document_id = manual_doc.strip( ) or selected_doc or ''
+			if st.button( 'Retrieve Document', icon='🐕', disabled=not library_id or not document_id, key='libraries_retrieve_document' ):
+				try:
+					state[ 'libraries_document_metadata' ] = libraries.retrieve_document( library_id=library_id,
+						document_id=document_id )
+				except Exception as exc:
+					st.error( f'Retrieve failed: {Error( exc ).info}' )
+			document = state.get( 'libraries_document_metadata', { } )
+			if document.get( 'library_id' ) == library_id:
+				st.json( document )
+			confirm_doc = st.checkbox( 'Confirm Document Delete', key=f'libraries_confirm_document_delete_{library_id}_{document_id}' )
+			if st.button( 'Delete Document', icon='❌',
+					disabled=not confirm_doc or not library_id or not document_id, key='libraries_delete_document' ):
+				try:
+					if libraries.delete_document( library_id=library_id, document_id=document_id ):
+						state[ 'libraries_documents' ] = [ row for row in docs if row[ 'id' ] != document_id ]
+						state.pop( 'libraries_document_metadata', None )
+						st.success( 'Document deleted.' )
+						st.rerun( )
+				except Exception as exc:
+					st.error( f'Delete failed: {Error( exc ).info}' )
+
+		with ask_tab:
+			survey_options = list( labels )
+			state[ 'libraries_survey_ids' ] = [ value for value in state.get( 'libraries_survey_ids', [ ] )
+				if value in survey_options ]
+			survey_ids = st.multiselect( 'Survey Libraries', options=survey_options, key='libraries_survey_ids',
+				help='Select libraries to search together, or leave empty to search the active library.' )
+			question = st.text_area( 'Question', key='libraries_question', height=120 )
+			if st.button( 'Ask Libraries', icon='❓', key='libraries_ask' ):
+				try:
+					query_provider_libraries( survey_ids or ([ library_id ] if library_id else [ ]), question )
+				except Exception as exc:
+					st.error( f'Query failed: {Error( exc ).info}' )
+			if state.get( 'libraries_answer' ):
+				st.caption( 'Queried libraries: ' + ', '.join( state.get( 'libraries_answer_ids', [ ] ) ) )
+				st.markdown( state[ 'libraries_answer' ] )
+				st.download_button( 'Download Answer', data=state[ 'libraries_answer' ],
+					file_name='library_answer.txt', mime='text/plain' )
+			if state.get( 'libraries_sources' ):
+				with st.expander( 'Sources', expanded=False ):
+					st.json( state[ 'libraries_sources' ] )
+			if state.get( 'libraries_usage' ):
+				with st.expander( 'Usage', expanded=False ):
+					st.json( state[ 'libraries_usage' ] )
+
+		with delete_tab:
+			confirm = st.checkbox( 'Confirm Library Delete', key=f'libraries_confirm_delete_{library_id}' )
+			if st.button( 'Delete Library', icon='❌', disabled=not library_id or not confirm, key='libraries_delete' ):
+				try:
+					libraries.delete( library_id=library_id )
+					state[ 'libraries_rows' ] = [ row for row in state.get( 'libraries_rows', [ ] )
+						if row[ 'id' ] != library_id ]
+					for key in [ 'libraries_metadata', 'libraries_documents', 'libraries_documents_id',
+							'libraries_document_metadata', 'libraries_answer', 'libraries_sources', 'libraries_usage' ]:
+						state.pop( key, None )
+					st.success( 'Library deleted.' )
+					st.rerun( )
+				except Exception as exc:
+					st.error( f'Delete failed: {Error( exc ).info}' )
+
 
 # ======================================================================================
 # VECTOR STORES MODE
@@ -16995,7 +17425,7 @@ st.markdown( """
 _mode_to_model_key = { 'Chat': 'chat_model', 'Text': 'text_model', 'Images': 'image_model',
 	'Audio': 'audio_model', 'TTS': 'tts_model', 'Translation': 'translation_model',
 	'Transcription': 'transcription_model', 'Embeddings': 'embedding_model',
-	'Document Q&A': 'docqna_model', 'Files': 'files_model', 'Vector Stores': 'stores_model',
+	'Document Q&A': 'docqna_model', 'Files': 'files_model', 'Libraries': 'libraries_model', 'Vector Stores': 'stores_model',
 	'Collections': 'collections_model', 'File Search Stores': 'filestore_model',
 	'Google Cloud Buckets': 'bucket_model', 'Data Management': 'text_model', }
 
@@ -17352,6 +17782,13 @@ elif mode == 'Files':
 	
 	if files_messages:
 		right_parts.append( f'Messages: {len( files_messages )}' )
+
+elif mode == 'Libraries':
+	active_library = st.session_state.get( 'libraries_manual_id' ) or st.session_state.get( 'libraries_selected_id' )
+	if active_library:
+		right_parts.append( f'Library: {active_library}' )
+	if st.session_state.get( 'libraries_rows' ):
+		right_parts.append( f"Libraries: {len( st.session_state[ 'libraries_rows' ] )}" )
 
 elif mode == 'Vector Stores':
 	active_store_id = (st.session_state.get( 'stores_selected_id' ) or st.session_state.get(

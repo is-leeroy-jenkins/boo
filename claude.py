@@ -241,7 +241,7 @@ class Chat( Claude ):
 		Returns:
 			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5', 'claude-fable-5-2' ]
+		return cfg.CLAUDE_MODELS.copy( )
 
 	@property
 	def reasoning_options( self ) -> List[ str ]:
@@ -902,7 +902,7 @@ class Images( Claude ):
 		Returns:
 			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5', 'claude-fable-5-2' ]
+		return cfg.CLAUDE_MODELS.copy( )
 
 	@property
 	def analysis_model_options( self ) -> List[ str ]:
@@ -914,7 +914,7 @@ class Images( Claude ):
 		Returns:
 			List[ str ]: Vision model identifiers.
 		"""
-		return self.model_options
+		return cfg.CLAUDE_ANALYSIS.copy( )
 
 	@property
 	def mime_options( self ) -> List[ str ]:
@@ -1046,7 +1046,8 @@ class Files( Claude ):
 		request (Optional[ Dict[ str, Any ] ]): Arguments for the current SDK request.
 		response (Optional[ Dict[ str, Any ] ]): Most recent provider response.
 		output_text (Optional[ str ]): Visible text from the last generation.
-		max_tokens (Optional[ int ]): Positive output token limit.
+		max_tokens (Optional[ int ]): Output token limit; 0 uses the default.
+		instruct (Optional[ str ]): System instructions.
 		limit (Optional[ int ]): Number of records to return, from 1 to 1000.
 		page (Optional[ str ]): Cursor from the previous response.
 		result (Optional[ Dict[ str, Any ] ]): Latest successful resource-management result.
@@ -1061,6 +1062,7 @@ class Files( Claude ):
 	response: Optional[ Dict[ str, Any ] ]
 	output_text: Optional[ str ]
 	max_tokens: Optional[ int ]
+	instruct: Optional[ str ]
 	limit: Optional[ int ]
 	page: Optional[ str ]
 	result: Optional[ Dict[ str, Any ] ]
@@ -1084,6 +1086,7 @@ class Files( Claude ):
 		self.response = { }
 		self.output_text = ''
 		self.max_tokens = 4096
+		self.instruct = ''
 		self.limit = 100
 		self.page = None
 		self.result = None
@@ -1098,7 +1101,7 @@ class Files( Claude ):
 		Returns:
 			List[ str ]: Supported model identifiers.
 		"""
-		return Chat( ).model_options
+		return cfg.CLAUDE_MODELS.copy( )
 
 	def upload( self, path: str ) -> Dict[ str, Any ]:
 		"""Upload a local file.
@@ -1119,8 +1122,9 @@ class Files( Claude ):
 			throw_if( 'path', path )
 			self.path = path
 			self.client = self.get_client( )
-			self.result = self.client.files.upload(
-				file=Path( self.path ) ).model_dump( mode='json' )
+			source = Path( self.path )
+			file = ( source.name, source.read_bytes( ), 'text/plain' ) if source.suffix.lower( ).lstrip( '.' ) in cfg.TEXT_TYPES else source
+			self.result = self.client.files.upload( file=file ).model_dump( mode='json' )
 			return self.result
 		except Error:
 			raise
@@ -1151,7 +1155,7 @@ class Files( Claude ):
 		try:
 			if type( limit ) is not int or not 1 <= limit <= 1000:
 				raise ValueError( 'Invalid limit.' )
-			if not isinstance( page, str ) or (page and not page.startswith( 'page_' )):
+			if not isinstance( page, str ):
 				raise ValueError( 'Invalid page cursor.' )
 			self.limit = limit
 			self.page = page
@@ -1285,7 +1289,13 @@ class Files( Claude ):
 			Error: The file reference cannot be prepared for the document request.
 		"""
 		try:
-			return { 'type': 'document', 'source': { 'type': 'file', 'file_id': self.file_id } }
+			metadata = self.client.files.retrieve_metadata( file_id=self.file_id )
+			source = { 'type': 'file', 'file_id': self.file_id }
+			if metadata.mime_type in ( 'application/pdf', 'text/plain' ):
+				return { 'type': 'document', 'source': source, 'citations': { 'enabled': True } }
+			if metadata.mime_type in ( 'image/jpeg', 'image/png', 'image/gif', 'image/webp' ):
+				return { 'type': 'image', 'source': source }
+			raise ValueError( 'Convert unsupported files to PDF or plain text before uploading.' )
 		except Error:
 			raise
 		except Exception as e:
@@ -1309,6 +1319,7 @@ class Files( Claude ):
 			Error: The provider cannot answer the question using the selected resources.
 		"""
 		try:
+			self.client = self.get_client( )
 			blocks = [ ]
 			for item in self.file_ids:
 				self.file_id = item
@@ -1316,7 +1327,8 @@ class Files( Claude ):
 			blocks.append( { 'type': 'text', 'text': self.prompt } )
 			self.request = { 'model': self.model, 'max_tokens': self.max_tokens,
 				'messages': [ { 'role': 'user', 'content': blocks } ] }
-			self.client = self.get_client( )
+			if self.instruct:
+				self.request[ 'system' ] = self.instruct
 			self.response = self.client.messages.create( **self.request ).model_dump( mode='json' )
 			self.output_text = ''.join( block[ 'text' ] for block in self.response[ 'content' ] if
 			block[ 'type' ] == 'text' )
@@ -1331,7 +1343,7 @@ class Files( Claude ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def summarize( self, file_id: str, model: str, max_tokens: int=4096 ) -> str:
+	def summarize( self, file_id: str, model: str, max_tokens: int=4096, instruct: str='' ) -> str:
 		"""Summarize a document.
 
 		Purpose:
@@ -1340,7 +1352,8 @@ class Files( Claude ):
 		Args:
 			file_id (str): Provider file identifier.
 			model (str): Provider model identifier.
-			max_tokens (int): Positive output token limit. Defaults to 4096.
+			max_tokens (int): Output token limit; 0 uses the default. Defaults to 4096.
+			instruct (str): Optional system instructions.
 
 		Returns:
 			str: Document summary.
@@ -1351,11 +1364,14 @@ class Files( Claude ):
 		try:
 			throw_if( 'file_id', file_id )
 			throw_if( 'model', model )
-			if type( max_tokens ) is not int or max_tokens < 1:
+			if type( max_tokens ) is not int or max_tokens < 0:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_id = file_id
 			self.model = model
-			self.max_tokens = max_tokens
+			if not isinstance( instruct, str ):
+				raise TypeError( 'instruct must be a string.' )
+			self.max_tokens = max_tokens or 4096
+			self.instruct = instruct
 			self.file_ids = [ self.file_id ]
 			self.prompt = 'Summarize the selected document.'
 			return self.answer( )
@@ -1369,7 +1385,7 @@ class Files( Claude ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def search( self, file_id: str, query: str, model: str, max_tokens: int=4096 ) -> str:
+	def search( self, file_id: str, query: str, model: str, max_tokens: int=4096, instruct: str='' ) -> str:
 		"""Query a document.
 
 		Purpose:
@@ -1379,7 +1395,8 @@ class Files( Claude ):
 			file_id (str): Provider file identifier.
 			query (str): Question to answer.
 			model (str): Provider model identifier.
-			max_tokens (int): Positive output token limit. Defaults to 4096.
+			max_tokens (int): Output token limit; 0 uses the default. Defaults to 4096.
+			instruct (str): Optional system instructions.
 
 		Returns:
 			str: Document answer.
@@ -1391,12 +1408,15 @@ class Files( Claude ):
 			throw_if( 'file_id', file_id )
 			throw_if( 'query', query )
 			throw_if( 'model', model )
-			if type( max_tokens ) is not int or max_tokens < 1:
+			if type( max_tokens ) is not int or max_tokens < 0:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_id = file_id
 			self.query = query
 			self.model = model
-			self.max_tokens = max_tokens
+			if not isinstance( instruct, str ):
+				raise TypeError( 'instruct must be a string.' )
+			self.max_tokens = max_tokens or 4096
+			self.instruct = instruct
 			self.file_ids = [ self.file_id ]
 			self.prompt = self.query
 			return self.answer( )
@@ -1410,7 +1430,7 @@ class Files( Claude ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def survey( self, file_ids: List[ str ], prompt: str, model: str, max_tokens: int=4096 ) -> str:
+	def survey( self, file_ids: List[ str ], prompt: str, model: str, max_tokens: int=4096, instruct: str='' ) -> str:
 		"""Survey multiple documents.
 
 		Purpose:
@@ -1420,7 +1440,8 @@ class Files( Claude ):
 			file_ids (List[ str ]): Uploaded document identifiers.
 			prompt (str): Instructions for the model.
 			model (str): Provider model identifier.
-			max_tokens (int): Positive output token limit. Defaults to 4096.
+			max_tokens (int): Output token limit; 0 uses the default. Defaults to 4096.
+			instruct (str): Optional system instructions.
 
 		Returns:
 			str: Cross-document answer.
@@ -1438,12 +1459,15 @@ class Files( Claude ):
 					raise TypeError( 'file_ids requires string identifiers.' )
 			throw_if( 'prompt', prompt )
 			throw_if( 'model', model )
-			if type( max_tokens ) is not int or max_tokens < 1:
+			if type( max_tokens ) is not int or max_tokens < 0:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_ids = file_ids
 			self.prompt = prompt
 			self.model = model
-			self.max_tokens = max_tokens
+			if not isinstance( instruct, str ):
+				raise TypeError( 'instruct must be a string.' )
+			self.max_tokens = max_tokens or 4096
+			self.instruct = instruct
 			return self.answer( )
 		except Error:
 			raise
@@ -1454,3 +1478,62 @@ class Files( Claude ):
 			exception.method = 'survey( self, **args ) -> str'
 			Logger( ).write( exception )
 			raise exception from e
+
+	def extract( self, file_id: str, model: str=cfg.CLAUDE_MODELS[ 0 ], max_tokens: int=4096 ) -> str:
+		"""Extract visible uploaded document content.
+
+		Purpose:
+			Request a faithful transcription using Claude, not a raw file download.
+
+		Args:
+			file_id (str): Uploaded document or image identifier.
+			model (str): Document-capable model.
+			max_tokens (int): Output token limit.
+
+		Returns:
+			str: Model-generated transcription, subject to the output limit.
+		"""
+		try:
+			throw_if( 'file_id', file_id )
+			throw_if( 'model', model )
+			if type( max_tokens ) is not int or max_tokens < 0:
+				raise ValueError( 'Invalid max_tokens.' )
+			self.file_id = file_id
+			self.file_ids = [ self.file_id ]
+			self.model = model
+			self.max_tokens = max_tokens or 4096
+			self.instruct = ''
+			self.prompt = 'Transcribe the visible text in order. Preserve tables and mark illegible text; do not invent missing content.'
+			return self.answer( )
+		except Error:
+			raise
+		except Exception as e:
+			exception = Error( e )
+			exception.module = 'claude'
+			exception.cause = 'Files'
+			exception.method = 'extract( self, **args ) -> str'
+			Logger( ).write( exception )
+			raise exception from e
+
+	def get_sources( self ) -> List[ Dict[ str, Any ] ]:
+		"""Return native document citations.
+
+		Purpose:
+			Expose the sources attached to the latest answer.
+
+		Returns:
+			List[ Dict[ str, Any ] ]: Citation records.
+		"""
+		return [ citation for block in self.response.get( 'content', [ ] ) if
+			block[ 'type' ] == 'text' for citation in block.get( 'citations' ) or [ ] ]
+
+	def get_usage( self ) -> Dict[ str, Any ]:
+		"""Return document processing usage.
+
+		Purpose:
+			Expose usage metadata from the latest answer.
+
+		Returns:
+			Dict[ str, Any ]: Native provider usage.
+		"""
+		return self.response.get( 'usage', { } )

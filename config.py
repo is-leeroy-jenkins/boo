@@ -334,23 +334,37 @@ GEMINI_EDITING = [ 'gemini-2.5-flash-image', 'gemini-2.5-flash-lite',
 
 MISTRAL_LOGO = r'resources/images/mistral.png'
 
-MISTRAL_MODES = [ ]
+MISTRAL_MODES = [ 'Text', 'Images', 'Audio', 'Embeddings', 'Document Q&A', 'Files',
+	'Libraries', 'Prompt Engineering', 'Data Management', 'Export' ]
 
-MISTRAL_GENERATION = [  ]
+MISTRAL_MODELS = [ 'mistral-small-latest', 'mistral-medium-latest', 'mistral-large-latest' ]
 
-MISTRAL_ANALYSIS = [  ]
+MISTRAL_GENERATION = [ 'mistral-medium-latest', 'mistral-large-latest' ]
+
+MISTRAL_ANALYSIS = MISTRAL_MODELS.copy( )
 
 MISTRAL_EDITING = [ ]
+
+MISTRAL_EMBEDDINGS = [ 'mistral-embed', 'codestral-embed' ]
+
+MISTRAL_TTS = [ 'voxtral-mini-tts-3-0' ]
+
+MISTRAL_TRANSCRIPTION = [ 'voxtral-mini-transcribe-3-0', 'voxtral-small-transcribe-3-0' ]
+
+MISTRAL_OCR = [ 'mistral-ocr-latest' ]
 
 # ---------------- CLAUDE CONFIG ------------------
 
 CLAUDE_LOGO = r'resources/images/claude.png'
 
-CLAUDE_MODES = [ ]
+CLAUDE_MODES = [ 'Text', 'Images', 'Document Q&A', 'Files', 'Prompt Engineering',
+	'Data Management', 'Export' ]
 
-CLAUDE_GENERATION = [  ]
+CLAUDE_MODELS = [ 'claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5', 'claude-fable-5-2' ]
 
-CLAUDE_ANALYSIS = [  ]
+CLAUDE_GENERATION = [ ]
+
+CLAUDE_ANALYSIS = CLAUDE_MODELS.copy( )
 
 CLAUDE_EDITING = [ ]
 
@@ -364,11 +378,17 @@ PROVIDER_CLASS_MAP = { 'GPT': { 'Chat': 'Chat', 'Text': 'Chat', 'Images': 'Image
 		'Document Q&A': 'Files', 'Files': 'Files', 'File Search Stores': 'FileSearch',
 		'Google Cloud Buckets': 'CloudBuckets', },
 	'Grok': { 'Text': 'Chat', 'Images': 'Images', 'Document Q&A': 'Files', 'Files': 'Files',
-		'Collections': 'Collections', }, }
+		'Collections': 'Collections', },
+	'Claude': { 'Text': 'Chat', 'Images': 'Images', 'Document Q&A': 'Chat', 'Files': 'Files' },
+	'Mistral': { 'Text': 'Chat', 'Images': 'Images', 'Audio': [ 'TTS', 'Transcription' ],
+		'Embeddings': 'Embeddings', 'Document Q&A': 'Chat', 'Files': 'Files',
+		'Libraries': 'Libraries' }, }
 
-CLASS_MODE_MAP = { 'GPT': GPT_MODES, 'Gemini': GEMINI_MODES, 'Grok': GROK_MODES }
+CLASS_MODE_MAP = { 'GPT': GPT_MODES, 'Gemini': GEMINI_MODES, 'Grok': GROK_MODES,
+	'Claude': CLAUDE_MODES, 'Mistral': MISTRAL_MODES }
 
-LOGO_MAP = { 'GPT': GPT_LOGO, 'Gemini': GEMINI_LOGO, 'Grok': GROK_LOGO }
+LOGO_MAP = { 'GPT': GPT_LOGO, 'Gemini': GEMINI_LOGO, 'Grok': GROK_LOGO,
+	'Claude': CLAUDE_LOGO, 'Mistral': MISTRAL_LOGO }
 
 TEXT_TYPES = [ 'txt', 'md', 'csv', 'json', 'xml', 'html', 'htm', 'py', 'cs', 'cpp', 'c', 'h', 'hpp',
 	'java', 'js', 'ts', 'sql', 'yaml', 'yml', 'log', ]

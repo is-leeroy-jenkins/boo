@@ -59,7 +59,7 @@ import streamlit as st
 import tempfile
 import time
 import re
-from typing import List, Dict, Any, Optional, Tuple
+from typing import Callable, List, Dict, Any, Optional, Tuple
 from boogr import Error, Logger
 from sentence_transformers import SentenceTransformer
 
@@ -73,6 +73,8 @@ import os
 import gpt
 import gemini
 import grok
+import claude
+import mistral
 
 
 # ==============================================================================
@@ -181,7 +183,7 @@ def sync_provider_config( session_key: str, config_name: str, env_name: str, val
 	if provider:
 		if 'api_keys' not in st.session_state or not isinstance( st.session_state[ 'api_keys' ],
 				dict ):
-			st.session_state[ 'api_keys' ] = { 'GPT': None, 'Grok': None, 'Gemini': None }
+			st.session_state[ 'api_keys' ] = dict.fromkeys( cfg.PROVIDERS )
 		
 		st.session_state[ 'api_keys' ][ provider ] = text if text else None
 
@@ -233,7 +235,7 @@ def copy_state_alias( source_key: str, target_key: str, default: Any ) -> None:
 
 # ---------- API / PROVIDER CONFIGURATION -------------------------------------
 
-init_state( 'api_keys', { 'GPT': None, 'Grok': None, 'Gemini': None } )
+init_state( 'api_keys', dict.fromkeys( cfg.PROVIDERS ) )
 init_env_state( 'openai_api_key', 'OPENAI_API_KEY', 'OPENAI_API_KEY', 'GPT' )
 init_env_state( 'gemini_api_key', 'GEMINI_API_KEY', 'GEMINI_API_KEY', 'Gemini' )
 init_env_state( 'google_api_key', 'GOOGLE_API_KEY', 'GOOGLE_API_KEY' )
@@ -244,7 +246,12 @@ init_env_state( 'geoapify_api_key', 'GEOAPIFY_API_KEY', 'GEOAPIFY_API_KEY' )
 init_env_state( 'google_cloud_project_id', 'GOOGLE_CLOUD_PROJECT_ID', 'GOOGLE_CLOUD_PROJECT_ID' )
 init_env_state( 'google_cloud_location', 'GOOGLE_CLOUD_LOCATION', 'GOOGLE_CLOUD_LOCATION' )
 init_env_state( 'xai_api_key', 'XAI_API_KEY', 'XAI_API_KEY', 'Grok' )
+# Credentials for Claude and Mistral originate in config.py.
+st.session_state[ 'api_keys' ][ 'Claude' ] = bool( cfg.ANTHROPIC_API_KEY )
+st.session_state[ 'api_keys' ][ 'Mistral' ] = bool( cfg.MISTRAL_API_KEY )
 init_state( 'provider', 'GPT' )
+init_state( 'active_provider', st.session_state[ 'provider' ] )
+init_state( 'provider_state', { } )
 init_state( 'mode', 'Text' )
 if st.session_state[ 'provider' ] is None:
 	st.session_state[ 'provider' ] = 'GPT'
@@ -1206,13 +1213,13 @@ def _extract_usage_from_response( resp: Any ) -> Dict[ str, int ]:
 	
 	try:
 		if isinstance( raw, dict ):
-			usage[ "prompt_tokens" ] = int( raw.get( "prompt_tokens", 0 ) )
+			usage[ "prompt_tokens" ] = int( raw.get( "prompt_tokens", raw.get( "input_tokens", 0 ) ) )
 			usage[ "completion_tokens" ] = int(
 				raw.get( "completion_tokens", raw.get( "output_tokens", 0 ) ) )
 			usage[ "total_tokens" ] = int( raw.get( "total_tokens",
 				usage[ "prompt_tokens" ] + usage[ "completion_tokens" ], ) )
 		else:
-			usage[ "prompt_tokens" ] = int( getattr( raw, "prompt_tokens", 0 ) )
+			usage[ "prompt_tokens" ] = int( getattr( raw, "prompt_tokens", getattr( raw, "input_tokens", 0 ) ) )
 			usage[ "completion_tokens" ] = int(
 				getattr( raw, "completion_tokens", getattr( raw, "output_tokens", 0 ) ) )
 			usage[ "total_tokens" ] = int( getattr( raw, "total_tokens",
@@ -1700,6 +1707,63 @@ def extract_text_from_bytes( file_bytes: bytes ) -> str:
 		except Exception:
 			return ""
 
+def build_native_chat_kwargs( provider: str, prefix: str, prompt: str, model: str, context: List[ Dict[ str, Any ] ], stream_handler: Optional[ Callable[ [ str ], None ] ]=None ) -> Dict[ str, Any ]:
+	"""Build Claude or Mistral Chat request arguments.
+
+	Purpose:
+		Map the Text and Document Q&A controls to the selected wrapper contract.
+
+	Args:
+		provider (str): Claude or Mistral.
+		prefix (str): Text or Document Q&A state prefix.
+		prompt (str): Current user message.
+		model (str): Selected provider model.
+		context (List[ Dict[ str, Any ] ]): Prior conversation turns.
+		stream_handler (Optional[ Callable[ [ str ], None ] ]): Text delta callback.
+
+	Returns:
+		Dict[ str, Any ]: Arguments for the selected Chat wrapper.
+	"""
+	throw_if( 'provider', provider )
+	throw_if( 'prefix', prefix )
+	throw_if( 'prompt', prompt )
+	throw_if( 'model', model )
+	state = st.session_state
+	format_value = state.get( f'{prefix}_response_format' ) or None
+	schema = None
+	if format_value == 'json_schema':
+		schema_text = state.get( f'{prefix}_json_schema', '' )
+		throw_if( 'response_schema', schema_text )
+		schema = json.loads( schema_text )
+		if not isinstance( schema, dict ) or not schema:
+			raise ValueError( 'Response Schema must be a nonempty JSON object.' )
+
+	tools = state.get( f'{prefix}_tools', [ ] )
+	request = { 'prompt': prompt, 'model': model,
+		'instruct': state.get( f'{prefix}_system_instructions', '' ),
+		'max_tokens': state.get( f'{prefix}_max_tokens', 0 ) or 4096,
+		'reasoning': state.get( f'{prefix}_reasoning' ) or '',
+		'format': format_value, 'response_schema': schema, 'tools': tools,
+		'tool_choice': (state.get( f'{prefix}_tool_choice' ) or None) if tools else None,
+		'stop_sequences': [ stop.strip( ) for stop in state.get( f'{prefix}_stops_input', '' ).split( ',' ) if stop.strip( ) ],
+		'context': context, 'stream': state.get( f'{prefix}_stream', False ),
+		'stream_handler': stream_handler }
+	if provider == 'Claude':
+		request[ 'cache' ] = state.get( f'{prefix}_cache', False )
+		request[ 'cache_ttl' ] = (state.get( f'{prefix}_cache_ttl' ) or '') if request[ 'cache' ] else ''
+	elif provider == 'Mistral':
+		request.update( { 'temperature': state.get( f'{prefix}_temperature' ),
+			'top_p': state.get( f'{prefix}_top_percent' ),
+			'frequency': state.get( f'{prefix}_frequency_penalty' ),
+			'presence': state.get( f'{prefix}_presence_penalty' ),
+			'random_seed': state.get( f'{prefix}_random_seed' ) } )
+		# Built-in tools use Conversations, which rejects parallel_tool_calls.
+		if not tools and state.get( f'{prefix}_parallel_tools', False ):
+			request[ 'parallel_tool_calls' ] = True
+	else:
+		raise ValueError( f'Unsupported Chat provider: {provider}' )
+	return request
+
 def route_document_query( prompt: str ) -> str:
 	"""Route document query.
 	
@@ -1734,6 +1798,10 @@ def route_document_query( prompt: str ) -> str:
 			raise ValueError(
 				f'No Document Q&A model is configured for provider "{provider_name}".' )
 		
+		if provider_name in ( 'Claude', 'Mistral' ):
+			return docqna.generate_text( **build_native_chat_kwargs( provider_name, 'docqna',
+				user_input, model, st.session_state.get( 'docqna_context', [ ] ) or [ ] ) )
+
 		answer = docqna.generate_text( model=model, prompt=user_input,
 			temperature=float( st.session_state.get( 'docqna_temperature', 0.0 ) ),
 			top_p=float( st.session_state.get( 'docqna_top_percent', 0.95 ) ),
@@ -3634,7 +3702,8 @@ def get_provider_module( provider: Optional[ str ] = None ) -> Any:
 	Returns:
 	    Any: Return value produced by the operation."""
 	selected = get_provider_name( provider )
-	provider_modules = { 'GPT': gpt, 'Gemini': gemini, 'Grok': grok, }
+	provider_modules = { 'GPT': gpt, 'Gemini': gemini, 'Grok': grok,
+		'Claude': claude, 'Mistral': mistral, }
 	
 	module = provider_modules.get( selected )
 	if module is None:
@@ -3970,58 +4039,23 @@ def provider_supports_mode( provider: str, mode_name: str ) -> bool:
 	if selected_mode in [ 'Prompt Engineering', 'Data Management', 'Export', ]:
 		return True
 	
-	# ------------------------------------------------------------------
-	# Buddy Chat Alias
-	# ------------------------------------------------------------------
 	if selected_mode == 'Chat':
-		if selected_provider == 'GPT':
-			return provider_has_class( 'Text', selected_provider )
-		
 		return provider_has_class( 'Chat', selected_provider )
-	
-	# ------------------------------------------------------------------
-	# Shared Provider Workflows
-	# ------------------------------------------------------------------
-	if selected_mode == 'Text':
-		if selected_provider == 'GPT':
-			return provider_has_class( 'Text', selected_provider )
-		
-		return provider_has_class( 'Chat', selected_provider )
-	
-	if selected_mode == 'Images':
-		return provider_has_class( 'Images', selected_provider )
-	
+
+	if selected_mode in cfg.PROVIDER_PENDING_MODES.get( selected_provider, [ ] ):
+		return False
+
 	if selected_mode == 'Audio':
-		return provider_has_class( 'Audio', selected_provider )
-	
-	if selected_mode == 'Embeddings':
-		return provider_has_class( 'Embeddings', selected_provider )
-	
+		return any( provider_has_class( name, selected_provider ) for name in
+			( 'TTS', 'Transcription', 'Translation' ) )
+
 	if selected_mode == 'Document Q&A':
-		return provider_has_class( 'DocumentQnA', selected_provider )
-	
-	if selected_mode == 'Files':
-		return provider_has_class( 'Files', selected_provider )
-	
-	# ------------------------------------------------------------------
-	# Provider-Native Retrieval Resources
-	# ------------------------------------------------------------------
-	if selected_mode == 'Vector Stores':
-		return (selected_provider == 'GPT' and provider_has_class( 'VectorStores',
-			selected_provider ))
-	
-	if selected_mode == 'Collections':
-		return (selected_provider == 'Grok' and provider_has_class( 'Collections',
-			selected_provider ))
-	
-	if selected_mode == 'File Search Stores':
-		return (selected_provider == 'Gemini' and provider_has_class( 'FileSearch',
-			selected_provider ))
-	
-	if selected_mode == 'Google Cloud Buckets':
-		return (selected_provider == 'Gemini' and provider_has_class( 'CloudBuckets',
-			selected_provider ))
-	
+		return provider_has_class( 'Chat', selected_provider )
+
+	classes = get_mode_classes( selected_mode, selected_provider )
+	if classes:
+		return all( provider_has_class( name, selected_provider ) for name in classes )
+
 	return False
 
 def require_provider_mode( mode: Optional[ str ] = None, provider: Optional[ str ] = None ) -> bool:
@@ -4227,8 +4261,7 @@ def get_supported_provider_modes( provider: str ) -> List[ str ]:
 	
 	Purpose:
 	    Returns the configured application modes available to the selected provider. Mode
-	    availability is determined by the provider-specific configuration and is not altered by
-	    runtime wrapper introspection.
+	    availability is determined by provider configuration, excluding modes awaiting UI integration.
 	
 	Args:
 	    provider (str): Selected provider name.
@@ -4242,7 +4275,9 @@ def get_supported_provider_modes( provider: str ) -> List[ str ]:
 	if not modes:
 		return [ 'Text' ]
 	
-	return modes
+	pending = cfg.PROVIDER_PENDING_MODES.get( provider, [ ] )
+	return [ name for name in modes if name not in pending and
+		(provider not in ( 'Claude', 'Mistral' ) or provider_supports_mode( provider, name )) ]
 
 def get_mode_index( modes: List[ str ], current_mode: Optional[ str ] ) -> int:
 	"""Get mode index.
@@ -4292,6 +4327,9 @@ def render_provider_keys( ) -> None:
 			help='Overrides XAI_API_KEY from config.py for this session only.',
 			key='sidebar_xai_api_key' )
 		
+		st.caption( 'Anthropic API Key: ' + ( 'Configured' if cfg.ANTHROPIC_API_KEY else 'Not configured (ANTHROPIC_API_KEY)' ) )
+		st.caption( 'Mistral API Key: ' + ( 'Configured' if cfg.MISTRAL_API_KEY else 'Not configured (MISTRAL_API_KEY)' ) )
+
 		google_key = st.text_input( 'Google API Key', type='password',
 			value=get_runtime_config_value( 'google_api_key', 'GOOGLE_API_KEY', 'GOOGLE_API_KEY' ),
 			help='Overrides GOOGLE_API_KEY from config.py for this session only.',
@@ -4326,6 +4364,58 @@ def render_provider_keys( ) -> None:
 		sync_provider_config( 'google_cloud_location', 'GOOGLE_CLOUD_LOCATION',
 			'GOOGLE_CLOUD_LOCATION', google_cloud_location )
 
+def switch_provider( ) -> None:
+	"""Switch provider-owned state.
+
+	Purpose:
+		Preserve each provider's settings and results within the session, without
+		transferring remote identifiers or conversation history to another provider.
+
+	Returns:
+		None.
+	"""
+	previous = st.session_state.get( 'active_provider', 'GPT' )
+	selected = st.session_state[ 'provider' ]
+	if previous == selected:
+		return
+
+	keys = [ 'chat_model', 'chat_history', 'chat_previous_response_id', 'messages',
+		'text_model', 'text_reasoning', 'text_tools', 'text_include', 'text_tool_choice',
+		'text_response_format', 'text_max_tokens', 'text_temperature', 'text_top_percent',
+		'text_frequency_penalty', 'text_presence_penalty', 'text_parallel_tools',
+		'text_previous_response_id', 'text_conversation_id', 'text_vector_store_ids',
+		'text_grok_collection_labels', 'text_grok_collection_ids', 'text_grok_collection_ids_input',
+		'text_messages', 'text_context', 'text_gemini_history', 'text_cache', 'text_cache_ttl',
+		'text_random_seed', 'text_domains_input', 'text_urls_input', 'text_json_schema',
+		'text_response_schema', 'text_store', 'text_stream', 'text_background',
+		'text_continuation_mode', 'text_stops_input', 'text_input',
+		'docqna_model', 'docqna_reasoning', 'docqna_tools', 'docqna_include',
+		'docqna_tool_choice', 'docqna_response_format', 'docqna_context', 'docqna_history',
+		'docqna_messages', 'docqna_sources', 'docqna_answer', 'docqna_file_id',
+		'docqna_vector_store_id', 'docqna_temperature', 'docqna_top_percent',
+		'docqna_frequency_penalty', 'docqna_presence_penalty', 'docqna_cache',
+		'docqna_cache_ttl', 'docqna_random_seed', 'docqna_json_schema', 'docqna_parallel_tools',
+		'docqna_stream', 'docqna_max_tokens', 'docqna_top_k', 'docqna_stops_input',
+		'image_model', 'image_analysis_model', 'image_generation_model', 'image_editing_model',
+		'image_mode', 'image_messages', 'image_context', 'generated_images', 'analyzed_images',
+		'edited_images', 'image_number', 'image_max_tokens',
+		'audio_model', 'audio_task', 'audio_voice', 'audio_language', 'audio_format',
+		'audio_response_format', 'audio_temperature', 'audio_expressiveness', 'audio_stream',
+		'audio_messages', 'audio_context', 'audio_output', 'audio_output_bytes',
+		'audio_output_path', 'audio_last_result', 'audio_last_usage', 'mistral_voices', 'audio_last_format',
+		'files_model', 'files_selected_id', 'files_selected_label', 'files_manual_id',
+		'files_retrieve_id', 'files_extract_id', 'files_delete_id', 'files_table',
+		'files_uploaded', 'files_metadata', 'files_results', 'files_messages',
+		'files_pagination_token', 'embedding_model', 'last_answer', 'last_sources',
+		'last_call_usage' ]
+	saved = st.session_state[ 'provider_state' ]
+	saved[ previous ] = { key: st.session_state[ key ] for key in keys if key in st.session_state }
+	for key in keys:
+		st.session_state.pop( key, None )
+	for key, value in saved.get( selected, { } ).items( ):
+		st.session_state[ key ] = value
+	st.session_state[ 'active_provider' ] = selected
+
 # ==============================================================================
 # Page Setup
 # ==============================================================================
@@ -4358,7 +4448,7 @@ with st.sidebar:
 	# ------------------------------------------------------------------
 	with st.expander( 'Provider', expanded=True ):
 		provider = st.radio( label='Select', options=provider_options,
-			index=provider_options.index( current_provider ), key='provider' )
+			index=provider_options.index( current_provider ), key='provider', on_change=switch_provider )
 	
 	logo_path = getattr( cfg, 'LOGO_MAP', { } ).get( provider )
 	if logo_path:
@@ -4648,7 +4738,8 @@ if mode == 'Text':
 		'text_continuation_mode': 'None', 'text_previous_response_id': '',
 		'text_conversation_id': '', 'text_input': 'conversation', 'text_system_instructions': '',
 		'text_safety_profile': '', 'text_prompt_category': None, 'text_prompt_id': None,
-		'text_context': [ ], 'last_answer': '', 'last_sources': [ ], }
+		'text_context': [ ], 'last_answer': '', 'last_sources': [ ],
+		'text_cache': False, 'text_cache_ttl': '', 'text_random_seed': None, }
 	
 	for state_key, state_default in text_defaults.items( ):
 		if state_key not in st.session_state:
@@ -4672,6 +4763,9 @@ if mode == 'Text':
 	if not isinstance( st.session_state.get( 'text_grok_collection_ids' ), list ):
 		st.session_state[ 'text_grok_collection_ids' ] = [ ]
 	
+	if provider_name in ( 'Claude', 'Mistral' ) and st.session_state.get( 'text_input' ) not in ( 'conversation', 'single_turn' ):
+		st.session_state[ 'text_input' ] = 'conversation'
+
 	# ----- Text Generation Utilities -------
 	def get_text_options( instance: Any, attr_name: str,
 		fallback: Optional[ List[ str ] ] = None ) -> List[ str ]:
@@ -5023,7 +5117,7 @@ if mode == 'Text':
 		
 		selected_format = str( st.session_state.get( 'text_response_format', '', ) or '' )
 		
-		if (provider_name in [ 'GPT', 'Grok', ] and selected_format == 'json_schema'):
+		if (provider_name in [ 'GPT', 'Grok', 'Claude', 'Mistral' ] and selected_format == 'json_schema'):
 			get_text_response_schema( required=True )
 	
 	def reset_text_model_settings( ) -> None:
@@ -5053,6 +5147,7 @@ if mode == 'Text':
 		st.session_state[ 'text_top_k' ] = 0
 		st.session_state[ 'text_frequency_penalty' ] = 0.0
 		st.session_state[ 'text_presence_penalty' ] = 0.0
+		st.session_state[ 'text_random_seed' ] = None
 	
 	def reset_text_tool_settings( ) -> None:
 		"""Reset text tool settings.
@@ -5093,6 +5188,8 @@ if mode == 'Text':
 		st.session_state[ 'text_json_schema' ] = ''
 		st.session_state[ 'text_json_schema_name' ] = 'response_schema'
 		st.session_state[ 'text_json_schema_strict' ] = True
+		st.session_state[ 'text_cache' ] = False
+		st.session_state[ 'text_cache_ttl' ] = ''
 		st.session_state[ 'text_stops_input' ] = ''
 		st.session_state[ 'text_store' ] = False
 		st.session_state[ 'text_stream' ] = False
@@ -5255,6 +5352,40 @@ if mode == 'Text':
 			'max_tools': int( st.session_state.get( 'text_max_calls', 0, ) ),
 			'response_schema': get_grok_text_schema( ), 'stream_handler': stream_handler, }
 	
+	def build_claude_text_kwargs( prompt: str, prior_context: List[ Dict[ str, str ] ], stream_handler: Optional[ Callable[ [ str ], None ] ]=None ) -> Dict[ str, Any ]:
+		"""Build Claude Text arguments.
+
+		Purpose:
+			Use the native Chat contract for the current Text controls.
+
+		Args:
+			prompt (str): Current prompt.
+			prior_context (List[ Dict[ str, str ] ]): Prior conversation.
+			stream_handler (Optional[ Callable[ [ str ], None ] ]): Text delta callback.
+
+		Returns:
+			Dict[ str, Any ]: Claude request arguments.
+		"""
+		return build_native_chat_kwargs( 'Claude', 'text', prompt,
+			st.session_state[ 'text_model' ], prior_context, stream_handler )
+
+	def build_mistral_text_kwargs( prompt: str, prior_context: List[ Dict[ str, str ] ], stream_handler: Optional[ Callable[ [ str ], None ] ]=None ) -> Dict[ str, Any ]:
+		"""Build Mistral Text arguments.
+
+		Purpose:
+			Use the native Chat contract for the current Text controls.
+
+		Args:
+			prompt (str): Current prompt.
+			prior_context (List[ Dict[ str, str ] ]): Prior conversation.
+			stream_handler (Optional[ Callable[ [ str ], None ] ]): Text delta callback.
+
+		Returns:
+			Dict[ str, Any ]: Mistral request arguments.
+		"""
+		return build_native_chat_kwargs( 'Mistral', 'text', prompt,
+			st.session_state[ 'text_model' ], prior_context, stream_handler )
+
 	def call_generate_text( prompt: str, prior_context: List[ Dict[ str, str ] ],
 		stream_handler: Any = None ) -> Any:
 		"""Call generate text.
@@ -5283,6 +5414,12 @@ if mode == 'Text':
 			return text.generate_text(
 				**build_grok_text_kwargs( prompt, prior_context, stream_handler, ) )
 		
+		if provider_name == 'Claude':
+			return text.generate_text( **build_claude_text_kwargs( prompt, prior_context, stream_handler ) )
+
+		if provider_name == 'Mistral':
+			return text.generate_text( **build_mistral_text_kwargs( prompt, prior_context, stream_handler ) )
+
 		raise ValueError( f'Unsupported Text provider: {provider_name}' )
 	
 	def get_text_avatar( role: str ) -> str:
@@ -5332,7 +5469,7 @@ if mode == 'Text':
 			if isinstance( result, list ):
 				sources = result
 		
-		elif (provider_name in [ 'GPT', 'Grok', ] and hasattr( instance, 'get_sources', )):
+		elif (provider_name in [ 'GPT', 'Grok', 'Claude', 'Mistral' ] and hasattr( instance, 'get_sources', )):
 			result = instance.get_sources( )
 			
 			if isinstance( result, list ):
@@ -5431,6 +5568,8 @@ if mode == 'Text':
 						model_options = [ default_model, ]
 				
 				sanitize_text_selection( 'text_model', model_options, '', )
+				if provider_name in ( 'Claude', 'Mistral' ) and st.session_state.get( 'text_model' ) not in model_options:
+					st.session_state[ 'text_model' ] = None
 				sanitize_text_selection( 'text_reasoning', reasoning_options, '', )
 				model_c1, model_c2, model_c3 = st.columns( [ 0.34, 0.33, 0.33, ], border=True,
 					gap='xxsmall', )
@@ -5441,6 +5580,12 @@ if mode == 'Text':
 						index=None, placeholder='Select Model',
 						help='Required. Select the provider model used for Text generation.', )
 				
+				if provider_name in ( 'Claude', 'Mistral' ):
+					selected_model = st.session_state.get( 'text_model' )
+					reasoning_options = text.get_reasoning_options( selected_model ) if selected_model else [ ]
+					if st.session_state.get( 'text_reasoning' ) not in reasoning_options:
+						st.session_state[ 'text_reasoning' ] = None
+
 				# ---------- Reasoning ------------
 				with model_c2:
 					st.selectbox( label='Reasoning', options=reasoning_options,
@@ -5482,12 +5627,13 @@ if mode == 'Text':
 				# ---------- Top-P ------------
 				with inf_c1:
 					st.slider( label='Top-P', min_value=0.0, max_value=1.0, step=0.01,
-						help=cfg.TOP_P, key='text_top_percent', )
+						help=cfg.TOP_P, key='text_top_percent', disabled=provider_name == 'Claude', )
 				
 				# ---------- Temperature ------------
 				with inf_c2:
-					st.slider( label='Temperature', min_value=0.0, max_value=2.0, step=0.01,
-						help=cfg.TEMPERATURE, key='text_temperature', )
+					st.slider( label='Temperature', min_value=0.0,
+						max_value=1.0 if provider_name == 'Mistral' else 2.0, step=0.01,
+						help=cfg.TEMPERATURE, key='text_temperature', disabled=provider_name == 'Claude', )
 				
 				if provider_name == 'Gemini':
 					# ---------- Top-K ------------
@@ -5498,23 +5644,27 @@ if mode == 'Text':
 					# ---------- Frequency Penalty ------------
 					with inf_c4:
 						st.slider( label='Frequency Penalty', min_value=-2.0, max_value=2.0,
-							step=0.01, help=cfg.FREQUENCY_PENALTY, key='text_frequency_penalty', )
+							step=0.01, help=cfg.FREQUENCY_PENALTY, key='text_frequency_penalty', disabled=provider_name == 'Claude', )
 					
 					# ---------- Presence Penalty ------------
 					with inf_c5:
 						st.slider( label='Presence Penalty', min_value=-2.0, max_value=2.0,
-							step=0.01, help=cfg.PRESENCE_PENALTY, key='text_presence_penalty', )
+							step=0.01, help=cfg.PRESENCE_PENALTY, key='text_presence_penalty', disabled=provider_name == 'Claude', )
 				else:
 					# ---------- Frequency Penalty ------------
 					with inf_c3:
 						st.slider( label='Frequency Penalty', min_value=-2.0, max_value=2.0,
-							step=0.01, help=cfg.FREQUENCY_PENALTY, key='text_frequency_penalty', )
+							step=0.01, help=cfg.FREQUENCY_PENALTY, key='text_frequency_penalty', disabled=provider_name == 'Claude', )
 					
 					# ---------- Presence Penalty ------------
 					with inf_c4:
 						st.slider( label='Presence Penalty', min_value=-2.0, max_value=2.0,
-							step=0.01, help=cfg.PRESENCE_PENALTY, key='text_presence_penalty', )
+							step=0.01, help=cfg.PRESENCE_PENALTY, key='text_presence_penalty', disabled=provider_name == 'Claude', )
 				
+				if provider_name == 'Mistral':
+					st.number_input( label='Random Seed', min_value=0, step=1,
+						key='text_random_seed', value=None, help='Blank uses the provider default.' )
+
 				st.button( label='Reset', key='text_inference_reset', width='stretch',
 					on_click=reset_text_inference_settings, icon='🔄', )
 			
@@ -5555,7 +5705,7 @@ if mode == 'Text':
 				with tool_c3:
 					st.selectbox( label='Tool Choice', options=choice_options,
 						key='text_tool_choice', index=None, placeholder='Options', disabled=(
-								not choice_options or (
+								not choice_options or (provider_name in ( 'Claude', 'Mistral' ) and not selected_tools) or (
 								provider_name == 'Gemini' and not gemini_function_tool_selected)),
 						help=cfg.CHOICE, )
 				
@@ -5573,6 +5723,12 @@ if mode == 'Text':
 					with tool_c5:
 						st.toggle( label='Parallel Tools', key='text_parallel_tools',
 							help=cfg.PARALLEL_TOOL_CALLS, )
+				elif provider_name == 'Mistral':
+					st.session_state[ 'text_max_calls' ] = 0
+					if selected_tools:
+						st.session_state[ 'text_parallel_tools' ] = False
+					st.toggle( label='Parallel Tools', key='text_parallel_tools',
+						disabled=bool( selected_tools ), help='Not supported with built-in Conversations tools.' )
 				else:
 					st.session_state[ 'text_max_calls' ] = 0
 					st.session_state[ 'text_parallel_tools' ] = False
@@ -5738,7 +5894,7 @@ if mode == 'Text':
 				
 				selected_format = str( st.session_state.get( 'text_response_format', '', ) or '' )
 				show_json_schema = ((provider_name in [ 'GPT',
-					'Grok', ] and selected_format == 'json_schema') or (
+					'Grok', 'Claude', 'Mistral' ] and selected_format == 'json_schema') or (
 						                    provider_name == 'Gemini' and selected_format ==
 						                    'application/json'))
 				
@@ -5750,13 +5906,13 @@ if mode == 'Text':
 					with schema_c1:
 						st.text_input( label='Schema Name', key='text_json_schema_name',
 							help='Name used for GPT or Grok JSON Schema output.', width='stretch',
-							placeholder='response_schema', disabled=provider_name == 'Gemini', )
+							placeholder='response_schema', disabled=provider_name in ( 'Gemini', 'Claude', 'Mistral' ), )
 					
 					# ---------- Response Schema ------------
 					with schema_c2:
 						st.text_area( label='Response Schema', key='text_json_schema',
 							help=('Optional for Gemini JSON output. Required for GPT or '
-							      'Grok json_schema output.'), height=100, width='stretch',
+							      'Grok, Claude, or Mistral json_schema output.'), height=100, width='stretch',
 							placeholder=('{"type":"object","properties":'
 							             '{"answer":{"type":"string"}}}'), )
 						st.session_state[ 'text_response_schema' ] = (
@@ -5766,8 +5922,16 @@ if mode == 'Text':
 					with schema_c3:
 						st.toggle( label='Strict Schema', key='text_json_schema_strict',
 							help='Enforce strict JSON Schema when supported.',
-							disabled=provider_name == 'Gemini', )
-				
+							disabled=provider_name in ( 'Gemini', 'Claude', 'Mistral' ), )
+
+				if provider_name == 'Claude':
+					cache_c1, cache_c2 = st.columns( [ 0.50, 0.50 ], border=True )
+					with cache_c1:
+						st.toggle( label='Prompt Cache', key='text_cache' )
+					with cache_c2:
+						st.selectbox( label='Cache Lifetime', options=[ '', '5m', '1h' ],
+							key='text_cache_ttl', disabled=not st.session_state[ 'text_cache' ] )
+
 				# ---------- Stop Sequences ------------
 				st.text_input( label='Stop Sequences', key='text_stops_input',
 					help=cfg.STOP_SEQUENCE, width='stretch', placeholder='END,STOP,DONE',
@@ -5860,7 +6024,7 @@ if mode == 'Text':
 		elif provider_name == 'Grok':
 			prompt = st.chat_input( 'Ask Grok…' )
 		else:
-			prompt = st.chat_input( 'Ask Boo…' )
+			prompt = st.chat_input( f'Ask {provider_name}…' )
 		
 		if prompt is not None and str( prompt ).strip( ):
 			prompt = str( prompt ).strip( )
@@ -5957,8 +6121,10 @@ if mode == 'Text':
 										st.markdown( f'- [{title}]({url})' )
 									elif title:
 										st.markdown( f'- {title}' )
+									else:
+										st.json( source )
 						
-						update_text_usage( response_obj )
+						update_text_usage( { 'usage': text.get_usage( ) } if provider_name in ( 'Claude', 'Mistral' ) else response_obj )
 					
 					except Exception as exc:
 						err = Error( exc )
@@ -6109,6 +6275,14 @@ elif mode == 'Images':
 			List[str]: Available model identifiers.
 		"""
 		mode_name = selected_mode or ''
+
+		if provider_name == 'Claude':
+			return { 'Generation': cfg.CLAUDE_GENERATION, 'Analysis': cfg.CLAUDE_ANALYSIS,
+				'Editing': cfg.CLAUDE_EDITING }.get( mode_name, [ ] )
+
+		if provider_name == 'Mistral':
+			return { 'Generation': cfg.MISTRAL_GENERATION, 'Analysis': cfg.MISTRAL_ANALYSIS,
+				'Editing': cfg.MISTRAL_EDITING }.get( mode_name, [ ] )
 		
 		if provider_name == 'GPT':
 			if mode_name == 'Generation':
@@ -6194,6 +6368,9 @@ elif mode == 'Images':
 		Returns:
 			str: Selected model identifier.
 		"""
+		if provider_name in ( 'Claude', 'Mistral' ):
+			return st.session_state.get( f'image_{operation.lower( )}_model' ) or ''
+
 		if operation == 'Generation':
 			return str(
 				st.session_state.get( 'image_generation_model', '', ) or st.session_state.get(
@@ -6352,7 +6529,7 @@ elif mode == 'Images':
 		Returns:
 			None: This function updates session state.
 		"""
-		st.session_state[ 'image_mode' ] = 'Generation'
+		st.session_state[ 'image_mode' ] = 'Analysis' if provider_name == 'Claude' else 'Generation'
 		st.session_state[ 'image_model' ] = ''
 		st.session_state[ 'image_generation_model' ] = ''
 		st.session_state[ 'image_analysis_model' ] = ''
@@ -6493,6 +6670,8 @@ elif mode == 'Images':
 			raise ValueError( f'Enter an {operation.lower( )} prompt.' )
 		
 		model = get_selected_image_model( operation )
+		if provider_name in ( 'Claude', 'Mistral' ) and model not in get_provider_image_models( operation ):
+			raise ValueError( f'Select a supported model for Image {operation}.' )
 		
 		if not model:
 			raise ValueError( f'Select a model for Image {operation}.' )
@@ -6558,6 +6737,10 @@ elif mode == 'Images':
 				number=int( st.session_state.get( 'image_number', 1, ) ), aspect_ratio=str(
 					st.session_state.get( 'image_aspect_ratio', 'auto', ) or 'auto' ), )
 		
+		if provider_name == 'Mistral':
+			image.generate( prompt=prompt, model=model )
+			return image.generated_images
+
 		raise ValueError( f'Unsupported Images provider: {provider_name}' )
 	
 	def run_image_analysis( prompt: str, path: str ) -> Any:
@@ -6601,6 +6784,11 @@ elif mode == 'Images':
 			return image.analyze( prompt=prompt, path=path, model=model,
 				detail=str( st.session_state.get( 'image_analysis_detail', 'auto', ) or 'auto' ), )
 		
+		if provider_name in ( 'Claude', 'Mistral' ):
+			return image.analyze( text=prompt, path=path, model=model,
+				instruct=st.session_state.get( 'image_system_instructions', '' ),
+				max_tokens=st.session_state.get( 'image_max_tokens', 0 ) or 4096 )
+
 		raise ValueError( f'Unsupported Images provider: {provider_name}' )
 	
 	def run_image_editing( prompt: str, path: str, mask_path: str = '' ) -> Any:
@@ -6690,7 +6878,10 @@ elif mode == 'Images':
 			with st.expander( label='Model Settings', icon='🧊', expanded=False,
 					width='stretch', ):
 				mode_options = [ 'Generation', 'Analysis', 'Editing', ]
-				sanitize_image_selection( 'image_mode', mode_options, 'Generation', )
+				if provider_name in ( 'Claude', 'Mistral' ):
+					mode_options = [ operation for operation in mode_options if get_provider_image_models( operation ) ]
+				if st.session_state.get( 'image_mode' ) not in mode_options:
+					st.session_state[ 'image_mode' ] = mode_options[ 0 ]
 				
 				model_c1, model_c2, model_c3 = st.columns( [ 0.33, 0.33, 0.33 ], border=True,
 					gap='xxsmall', )
@@ -6715,6 +6906,9 @@ elif mode == 'Images':
 						model_key = 'image_editing_model'
 				
 				
+				if provider_name in ( 'Claude', 'Mistral' ) and st.session_state.get( model_key ) not in model_options:
+					st.session_state[ model_key ] = None
+
 				# ----- Model -----
 				with model_c2:
 					st.selectbox( label='Model', options=model_options, key=model_key, index=None,
@@ -6725,7 +6919,7 @@ elif mode == 'Images':
 				# ----- Number of Images -----
 				with model_c3:
 					st.slider( label='Images', min_value=1, max_value=10, step=1,
-						key='image_number', disabled=selected_image_mode == 'Analysis',
+						key='image_number', disabled=selected_image_mode == 'Analysis' or provider_name in ( 'Claude', 'Mistral' ),
 						help='Number of generated or edited images requested.', )
 				
 				st.session_state[ 'image_model' ] = str(
@@ -6783,6 +6977,9 @@ elif mode == 'Images':
 						st.slider( label='Max Tokens', min_value=0, max_value=100000, step=500,
 							key='image_max_tokens', help=cfg.MAX_OUTPUT_TOKENS, )
 				
+				elif provider_name in ( 'Claude', 'Mistral' ) and selected_image_mode == 'Analysis':
+					st.slider( label='Max Tokens', min_value=0, max_value=100000, step=500,
+						key='image_max_tokens', help=cfg.MAX_OUTPUT_TOKENS )
 				else:
 					st.info( 'The selected provider operation does not expose sampling controls.' )
 				
@@ -6860,6 +7057,8 @@ elif mode == 'Images':
 						st.session_state[ 'image_stream' ] = False
 						st.session_state[ 'image_media_resolution' ] = ''
 				
+					elif provider_name in ( 'Claude', 'Mistral' ):
+						st.info( 'The selected provider returns analysis text.' )
 				else:
 					st.info( 'Response controls in this section apply to image analysis only.' )
 				
@@ -7016,6 +7215,8 @@ elif mode == 'Images':
 						st.session_state[ 'image_grounded' ] = False
 						st.session_state[ 'image_image_search' ] = False
 				
+					elif provider_name == 'Mistral':
+						st.info( 'The model determines the generated image format and dimensions.' )
 				else:
 					st.info( 'Visual output controls apply to image generation and editing.' )
 				
@@ -7080,161 +7281,188 @@ elif mode == 'Images':
 					on_click=convert_image_system_instructions, )
 		
 		# ----- Tab Section ------
-		tab_gen, tab_analyze, tab_edit = st.tabs( [ 'Generate', 'Analyze', 'Edit', ] )
-		
-		with tab_gen:
-			render_image_messages( )
-			generation_prompt = st.text_area( label='Image Generation Prompt',
-				key='image_generate_prompt', height=120, width='stretch',
-				placeholder='Describe the image to generate.', )
-			
-			# ----- Generate Image -----
-			gen_c1, gen_c2 = st.columns( [ 0.50, 0.50, ] )
-			
-			with gen_c1:
-				if st.button( 'Generate Image', key='generate_image', width='stretch',
-						icon='🎨', ):
-					with st.spinner( 'Generating…' ):
-						try:
-							result = run_image_generation( str( generation_prompt or '' ).strip(
+		labels = { 'Generation': 'Generate', 'Analysis': 'Analyze', 'Editing': 'Edit' }
+		operation_tabs = dict( zip( mode_options, st.tabs( [ labels[ operation ] for operation in mode_options ] ) ) )
+		tab_gen = operation_tabs.get( 'Generation' )
+		tab_analyze = operation_tabs.get( 'Analysis' )
+		tab_edit = operation_tabs.get( 'Editing' )
+
+		if tab_gen is not None:
+			with tab_gen:
+				render_image_messages( )
+				generation_prompt = st.text_area( label='Image Generation Prompt',
+					key='image_generate_prompt', height=120, width='stretch',
+					placeholder='Describe the image to generate.', )
+
+				# ----- Generate Image -----
+				gen_c1, gen_c2 = st.columns( [ 0.50, 0.50, ] )
+
+				with gen_c1:
+					if st.button( 'Generate Image', key='generate_image', width='stretch',
+							icon='🎨', ):
+						with st.spinner( 'Generating…' ):
+							try:
+								result = run_image_generation( str( generation_prompt or '' ).strip(
 							
-							) )
-							append_image_message( 'user', str( generation_prompt or '' ).strip(
+								) )
+								append_image_message( 'user', str( generation_prompt or '' ).strip(
 							
-							), )
+								), )
 							
-							if result is None:
-								st.warning( 'No image output was returned.' )
-							else:
-								st.session_state[ 'generated_images' ].append( result )
-								rendered = render_image_output( result, 'Generated image', )
-								
-								if rendered:
-									append_image_message( 'assistant',
-										'Generated image returned successfully.', )
+								if result is None:
+									st.warning( 'No image output was returned.' )
 								else:
+									if provider_name == 'Mistral':
+										st.session_state[ 'generated_images' ].extend( result )
+										rendered = bool( result )
+									else:
+										st.session_state[ 'generated_images' ].append( result )
+										rendered = render_image_output( result, 'Generated image', )
+
+									if rendered:
+										append_image_message( 'assistant',
+											'Generated image returned successfully.', )
+									else:
+										append_image_message( 'assistant', str( result ), )
+							
+								update_image_usage( getattr( image, 'response', None, ) )
+							except Exception as exc:
+								err = Error( exc )
+								st.error( f'Image generation failed: {err.info}' )
+			
+				# ---- Clear Button -----
+				with gen_c2:
+					if st.button( 'Clear Messages', key='clear_image_generation', width='stretch',
+							on_click=clear_image_messages, icon='🧹', ):
+						st.rerun( )
+		
+				if provider_name == 'Mistral':
+					from PIL import Image
+					from io import BytesIO
+					for index, data in enumerate( st.session_state[ 'generated_images' ], start=1 ):
+						try:
+							with Image.open( BytesIO( data ) ) as generated:
+								extension = generated.format.lower( )
+								mime_type = Image.MIME.get( generated.format, 'application/octet-stream' )
+							render_image_output( data, f'Generated image {index}' )
+						except OSError:
+							st.warning( 'The returned image could not be displayed.' )
+							extension, mime_type = 'bin', 'application/octet-stream'
+						st.download_button( label=f'Download Image {index}', data=data,
+							file_name=f'image_{index}.{extension}', mime=mime_type,
+							key=f'mistral_image_download_{index}', width='stretch' )
+
+		# ----- Analyze Image -----
+		if tab_analyze is not None:
+			with tab_analyze:
+				uploaded_img = st.file_uploader( 'Upload an image for analysis',
+					type=[ 'png', 'jpg', 'jpeg', 'webp', 'gif' ] if provider_name in ( 'Claude', 'Mistral' ) else [ 'png', 'jpg', 'jpeg', 'webp' ], accept_multiple_files=False,
+					key='images_analyze_uploader', )
+			
+				analysis_path = None
+			
+				if uploaded_img:
+					analysis_path = save_uploaded_image( uploaded_img )
+					st.image( uploaded_img, caption='Uploaded image preview', width=250, )
+			
+				render_image_messages( )
+				analysis_prompt = st.text_area( label='Image Analysis Prompt',
+					key='image_analysis_prompt', height=120, width='stretch',
+					placeholder='Ask a question about the uploaded image.', )
+			
+				ana_c1, ana_c2 = st.columns( [ 0.50, 0.50, ] )
+			
+				# ----- Analyze Button -----
+				with ana_c1:
+					if st.button( 'Analyze Image', key='analyze_image', width='stretch', icon='🔬', ):
+						with st.spinner( 'Analyzing image…' ):
+							try:
+								result = run_image_analysis( str( analysis_prompt or '' ).strip( ),
+									str( analysis_path or '' ), )
+								append_image_message( 'user', str( analysis_prompt or '' ).strip( ), )
+							
+								if result is None:
+									st.warning( 'No analysis output returned by the model.' )
+								else:
+									st.session_state[ 'analyzed_images' ].append( result )
+									st.markdown( '**Analysis result:**' )
+									st.write( result )
 									append_image_message( 'assistant', str( result ), )
 							
-							update_image_usage( getattr( image, 'response', None, ) )
-						except Exception as exc:
-							err = Error( exc )
-							st.error( f'Image generation failed: {err.info}' )
+								update_image_usage( getattr( image, 'response', None, ) )
+							except Exception as exc:
+								err = Error( exc )
+								st.error( f'Analysis Failed: {err.info}' )
 			
-			# ---- Clear Button -----
-			with gen_c2:
-				if st.button( 'Clear Messages', key='clear_image_generation', width='stretch',
-						on_click=clear_image_messages, icon='🧹', ):
-					st.rerun( )
-		
-		# ----- Analyze Image -----
-		with tab_analyze:
-			uploaded_img = st.file_uploader( 'Upload an image for analysis',
-				type=[ 'png', 'jpg', 'jpeg', 'webp', ], accept_multiple_files=False,
-				key='images_analyze_uploader', )
-			
-			analysis_path = None
-			
-			if uploaded_img:
-				analysis_path = save_uploaded_image( uploaded_img )
-				st.image( uploaded_img, caption='Uploaded image preview', width=250, )
-			
-			render_image_messages( )
-			analysis_prompt = st.text_area( label='Image Analysis Prompt',
-				key='image_analysis_prompt', height=120, width='stretch',
-				placeholder='Ask a question about the uploaded image.', )
-			
-			ana_c1, ana_c2 = st.columns( [ 0.50, 0.50, ] )
-			
-			# ----- Analyze Button -----
-			with ana_c1:
-				if st.button( 'Analyze Image', key='analyze_image', width='stretch', icon='🔬', ):
-					with st.spinner( 'Analyzing image…' ):
-						try:
-							result = run_image_analysis( str( analysis_prompt or '' ).strip( ),
-								str( analysis_path or '' ), )
-							append_image_message( 'user', str( analysis_prompt or '' ).strip( ), )
-							
-							if result is None:
-								st.warning( 'No analysis output returned by the model.' )
-							else:
-								st.session_state[ 'analyzed_images' ].append( result )
-								st.markdown( '**Analysis result:**' )
-								st.write( result )
-								append_image_message( 'assistant', str( result ), )
-							
-							update_image_usage( getattr( image, 'response', None, ) )
-						except Exception as exc:
-							err = Error( exc )
-							st.error( f'Analysis Failed: {err.info}' )
-			
-			# ----- Clear Button ------
-			with ana_c2:
-				if st.button( 'Clear Messages', key='clear_image_analysis', width='stretch',
-						on_click=clear_image_messages, icon='🧹', ):
-					st.rerun( )
+				# ----- Clear Button ------
+				with ana_c2:
+					if st.button( 'Clear Messages', key='clear_image_analysis', width='stretch',
+							on_click=clear_image_messages, icon='🧹', ):
+						st.rerun( )
 		
 		# ----- Edit Image -----
-		with tab_edit:
-			uploaded_img = st.file_uploader( 'Upload Image for Edit',
-				type=[ 'png', 'jpg', 'jpeg', 'webp', ], accept_multiple_files=False,
-				key='images_edit_uploader', )
-			
-			uploaded_mask = None
-			
-			if provider_name == 'GPT':
-				uploaded_mask = st.file_uploader( 'Upload Optional Mask',
+		if tab_edit is not None:
+			with tab_edit:
+				uploaded_img = st.file_uploader( 'Upload Image for Edit',
 					type=[ 'png', 'jpg', 'jpeg', 'webp', ], accept_multiple_files=False,
-					key='images_edit_mask_uploader', help='Optional GPT image-edit mask.', )
+					key='images_edit_uploader', )
 			
-			edit_path = None
-			mask_path = None
+				uploaded_mask = None
 			
-			if uploaded_img:
-				edit_path = save_uploaded_image( uploaded_img )
-				st.image( uploaded_img, caption='Uploaded image preview', width=250, )
+				if provider_name == 'GPT':
+					uploaded_mask = st.file_uploader( 'Upload Optional Mask',
+						type=[ 'png', 'jpg', 'jpeg', 'webp', ], accept_multiple_files=False,
+						key='images_edit_mask_uploader', help='Optional GPT image-edit mask.', )
 			
-			if uploaded_mask:
-				mask_path = save_uploaded_image( uploaded_mask )
-				st.image( uploaded_mask, caption='Uploaded mask preview', width=250, )
+				edit_path = None
+				mask_path = None
 			
-			render_image_messages( )
-			edit_prompt = st.text_area( label='Image Editing Prompt', key='image_edit_prompt',
-				height=120, width='stretch',
-				placeholder='Describe how the image should be edited.', )
+				if uploaded_img:
+					edit_path = save_uploaded_image( uploaded_img )
+					st.image( uploaded_img, caption='Uploaded image preview', width=250, )
 			
-			edit_c1, edit_c2 = st.columns( [ 0.50, 0.50, ] )
+				if uploaded_mask:
+					mask_path = save_uploaded_image( uploaded_mask )
+					st.image( uploaded_mask, caption='Uploaded mask preview', width=250, )
 			
-			# ----- Edit Button -----
-			with edit_c1:
-				if st.button( 'Edit Image', key='edit_image', width='stretch', icon='✏️', ):
-					with st.spinner( 'Editing image…' ):
-						try:
-							result = run_image_editing( str( edit_prompt or '' ).strip( ),
-								str( edit_path or '' ), str( mask_path or '' ), )
-							append_image_message( 'user', str( edit_prompt or '' ).strip( ), )
+				render_image_messages( )
+				edit_prompt = st.text_area( label='Image Editing Prompt', key='image_edit_prompt',
+					height=120, width='stretch',
+					placeholder='Describe how the image should be edited.', )
+			
+				edit_c1, edit_c2 = st.columns( [ 0.50, 0.50, ] )
+			
+				# ----- Edit Button -----
+				with edit_c1:
+					if st.button( 'Edit Image', key='edit_image', width='stretch', icon='✏️', ):
+						with st.spinner( 'Editing image…' ):
+							try:
+								result = run_image_editing( str( edit_prompt or '' ).strip( ),
+									str( edit_path or '' ), str( mask_path or '' ), )
+								append_image_message( 'user', str( edit_prompt or '' ).strip( ), )
 							
-							if result is None:
-								st.warning( 'No edited image output was returned.' )
-							else:
-								st.session_state[ 'edited_images' ].append( result )
-								rendered = render_image_output( result, 'Edited image', )
-								
-								if rendered:
-									append_image_message( 'assistant',
-										'Edited image returned successfully.', )
+								if result is None:
+									st.warning( 'No edited image output was returned.' )
 								else:
-									append_image_message( 'assistant', str( result ), )
+									st.session_state[ 'edited_images' ].append( result )
+									rendered = render_image_output( result, 'Edited image', )
+
+									if rendered:
+										append_image_message( 'assistant',
+											'Edited image returned successfully.', )
+									else:
+										append_image_message( 'assistant', str( result ), )
 							
-							update_image_usage( getattr( image, 'response', None, ) )
-						except Exception as exc:
-							err = Error( exc )
-							st.error( f'Image edit failed: {err.info}' )
+								update_image_usage( getattr( image, 'response', None, ) )
+							except Exception as exc:
+								err = Error( exc )
+								st.error( f'Image edit failed: {err.info}' )
 			
-			# ----- Clear Button -----
-			with edit_c2:
-				if st.button( 'Clear Messages', key='clear_image_edit', width='stretch',
-						on_click=clear_image_messages, icon='🧹', ):
-					st.rerun( )
+				# ----- Clear Button -----
+				with edit_c2:
+					if st.button( 'Clear Messages', key='clear_image_edit', width='stretch',
+							on_click=clear_image_messages, icon='🧹', ):
+						st.rerun( )
 
 # ======================================================================================
 # AUDIO MODE
@@ -7242,7 +7470,7 @@ elif mode == 'Images':
 elif mode == 'Audio':
 	provider_name = st.session_state.get( 'provider', 'GPT' )
 	transcriber = get_transcription_module( provider_name )
-	translator = get_translation_module( provider_name )
+	translator = get_translation_module( provider_name ) if provider_has_class( 'Translation', provider_name ) else None
 	tts = get_tts_module( provider_name )
 	
 	if not isinstance( st.session_state.get( 'audio_messages' ), list ):
@@ -7293,6 +7521,9 @@ elif mode == 'Audio':
 	if 'audio_bit_rate' not in st.session_state:
 		st.session_state[ 'audio_bit_rate' ] = 0
 	
+	if provider_name == 'Mistral':
+		st.session_state.setdefault( 'audio_expressiveness', None )
+
 	# ------ Audio Mode Utilities ------
 	def get_audio_help( name: str, fallback: str = '' ) -> str:
 		"""Get audio help.
@@ -7470,6 +7701,9 @@ elif mode == 'Audio':
 		Returns:
 		    List[str]: Return value produced by the operation.
 		"""
+		if provider_name == 'Mistral':
+			return st.session_state.get( 'mistral_voices', [ ] )
+
 		options = get_audio_options( tts, 'voice_options' )
 		if not options:
 			options = [ getattr( tts, 'voice', '' ) ]
@@ -7491,7 +7725,10 @@ elif mode == 'Audio':
 		    List[Any]: Return value produced by the operation.
 		"""
 		instance = get_audio_task_instance( task )
-		
+
+		if provider_name == 'Mistral' and task != 'Text-to-Speech':
+			return [ ]
+
 		if task == 'Text-to-Speech':
 			options = get_audio_options( instance, 'format_options' )
 			if not options:
@@ -7853,7 +8090,7 @@ elif mode == 'Audio':
 		for key in [ 'audio_temperature', 'audio_top_percent', 'audio_top_k',
 			'audio_frequency_penalty', 'audio_presence_penalty', 'audio_presense_penalty',
 			'audio_max_tokens', 'audio_include', 'audio_stream', 'audio_store',
-			'audio_background', ]:
+			'audio_background', 'audio_expressiveness', ]:
 			if key in st.session_state:
 				del st.session_state[ key ]
 	
@@ -7891,7 +8128,7 @@ elif mode == 'Audio':
 		"""
 		try:
 			response = getattr( instance, 'response', None )
-			usage = getattr( response, 'usage', None )
+			usage = response.get( 'usage' ) if isinstance( response, dict ) else getattr( response, 'usage', None )
 			
 			if usage is None and hasattr( instance, 'get_usage' ):
 				usage = instance.get_usage( )
@@ -8121,13 +8358,30 @@ elif mode == 'Audio':
 					format=bool( response_format ),
 					mime_type=get_audio_source_mime_type( path, '' ), keyterm=prompt_text, )
 			
+			elif provider_name == 'Mistral':
+				temperature = st.session_state.get( 'audio_temperature' )
+				if st.session_state.get( 'audio_stream' ):
+					placeholder = st.empty( )
+					chunks = [ ]
+					for chunk in transcriber.transcribe_stream( path=path, model=model,
+						language=language or 'auto', temperature=temperature ):
+						chunks.append( chunk )
+						placeholder.markdown( ''.join( chunks ) )
+					result = transcriber.get_result( ).get( 'text' ) or ''.join( chunks )
+				else:
+					result = transcriber.transcribe( path=path, model=model,
+						language=language or 'auto', temperature=temperature )
 			else:
 				raise ValueError( f'Unsupported Audio provider: {provider_name}' )
-			
+
 			text_result = normalize_audio_text_result( result )
 			st.session_state[ 'audio_output' ] = text_result
 			st.session_state[ 'audio_last_result' ] = { 'task': 'Transcribe',
 				'provider': provider_name, 'model': model, 'text': text_result, }
+			if provider_name == 'Mistral':
+				native_result = transcriber.get_result( )
+				st.session_state[ 'audio_last_result' ].update( { key: native_result[ key ]
+					for key in ( 'language', 'segments' ) if native_result.get( key ) is not None } )
 			update_audio_usage( transcriber )
 			return text_result
 		except Exception as e:
@@ -8263,13 +8517,20 @@ elif mode == 'Audio':
 					bit_rate=int( st.session_state.get( 'audio_bit_rate', 128000 ) or 128000 ),
 					filepath=output_path, )
 			
+			elif provider_name == 'Mistral':
+				throw_if( 'model', model )
+				result = tts.create_speech( text=text, model=model, voice=voice,
+					format=response_format or 'mp3', stream=st.session_state.get( 'audio_stream', False ),
+					expressiveness=st.session_state.get( 'audio_expressiveness' ) )
 			else:
 				raise ValueError( f'Unsupported Audio provider: {provider_name}' )
-			
+
 			audio_bytes = normalize_audio_bytes_result( result )
 			st.session_state[ 'audio_output_bytes' ] = audio_bytes
+			if provider_name == 'Mistral':
+				st.session_state[ 'audio_last_format' ] = response_format or 'mp3'
 			st.session_state[ 'audio_last_result' ] = { 'task': 'Text-to-Speech',
-				'provider': provider_name, 'model': model, 'format': str( response_format or '' ),
+				'provider': provider_name, 'model': model, 'format': response_format or ('mp3' if provider_name == 'Mistral' else ''),
 				'bytes': len( audio_bytes ) if audio_bytes else 0, }
 			update_audio_usage( tts )
 			return audio_bytes
@@ -8299,6 +8560,8 @@ elif mode == 'Audio':
 				
 				task_options = get_audio_task_options( )
 				sanitize_audio_selection( 'audio_task', task_options, '' )
+				if provider_name == 'Mistral' and st.session_state.get( 'audio_task' ) not in task_options:
+					st.session_state[ 'audio_task' ] = task_options[ 0 ] if task_options else None
 				
 				# ---------- Task ------------
 				with aud_c1:
@@ -8313,6 +8576,18 @@ elif mode == 'Audio':
 				
 				model_options = get_audio_model_options( audio_task )
 				language_options = get_audio_language_options( audio_task )
+				if provider_name == 'Mistral' and audio_task == 'Text-to-Speech':
+					if st.button( label='Refresh Voices', key='mistral_refresh_voices', icon='🔄' ):
+						try:
+							st.session_state[ 'mistral_voices' ] = tts.list_voices( )
+						except Exception as exc:
+							st.error( f'Voice discovery failed: {Error( exc ).info}' )
+					elif 'mistral_voices' not in st.session_state and cfg.MISTRAL_API_KEY:
+						try:
+							st.session_state[ 'mistral_voices' ] = tts.list_voices( )
+						except Exception as exc:
+							st.session_state[ 'mistral_voices' ] = [ ]
+							st.warning( f'Voice discovery failed. Use Refresh Voices to retry: {Error( exc ).info}' )
 				voice_options = get_audio_voice_options( )
 				format_options = get_audio_format_options( audio_task )
 				include_options = get_audio_include_options( audio_task )
@@ -8322,6 +8597,17 @@ elif mode == 'Audio':
 				sanitize_audio_selection( 'audio_language', language_options, '' )
 				sanitize_audio_selection( 'audio_voice', voice_options, '' )
 				sanitize_audio_selection( 'audio_response_format', format_options, '' )
+				if provider_name == 'Mistral':
+					if st.session_state.get( 'audio_model' ) not in model_options:
+						st.session_state[ 'audio_model' ] = None
+					if st.session_state.get( 'audio_voice' ) not in voice_options:
+						st.session_state[ 'audio_voice' ] = None
+					if audio_task == 'Text-to-Speech' and st.session_state.get( 'audio_response_format' ) not in format_options:
+						st.session_state[ 'audio_response_format' ] = 'mp3'
+					elif audio_task == 'Transcribe':
+						st.session_state[ 'audio_response_format' ] = None
+						if st.session_state.get( 'audio_language' ) not in language_options:
+							st.session_state[ 'audio_language' ] = 'auto'
 				sanitize_audio_multiselect( 'audio_include', include_options )
 				
 				# ---------- Model ------------
@@ -8344,7 +8630,7 @@ elif mode == 'Audio':
 				with aud_c4:
 					st.selectbox( label='Format', options=format_options,
 						key='audio_response_format', placeholder='Options', index=None,
-						help='Audio output or text response format.' )
+						help='Audio output or text response format.', disabled=provider_name == 'Mistral' and audio_task != 'Text-to-Speech' )
 					st.session_state[ 'audio_format' ] = st.session_state.get(
 						'audio_response_format', '' )
 				
@@ -8352,7 +8638,7 @@ elif mode == 'Audio':
 				with aud_c5:
 					st.slider( label='Speed', min_value=0.25, max_value=4.00, step=0.25,
 						key='audio_speed',
-						help='Playback/synthesis speed when supported by the provider.' )
+						help='Playback/synthesis speed when supported by the provider.', disabled=provider_name == 'Mistral' )
 				
 				sr_c1, sr_c2 = st.columns( [ 0.50, 0.50 ], border=True, gap='xxsmall' )
 				
@@ -8360,13 +8646,13 @@ elif mode == 'Audio':
 				with sr_c1:
 					st.selectbox( label='Sample Rate', options=sample_rate_options,
 						key='audio_sample_rate', index=None, placeholder='Options',
-						help='Optional TTS sample rate. Zero/blank means provider default.' )
+						help='Optional TTS sample rate. Zero/blank means provider default.', disabled=provider_name == 'Mistral' )
 				
 				# ---------- Bit Rate ------------
 				with sr_c2:
 					st.selectbox( label='Bit Rate', options=bit_rate_options, key='audio_bit_rate',
 						index=None, placeholder='Options',
-						help='Optional TTS MP3 bit rate. Zero/blank means provider default.' )
+						help='Optional TTS MP3 bit rate. Zero/blank means provider default.', disabled=provider_name == 'Mistral' )
 				
 				# ----- Reset Button -----
 				st.button( label='Reset', key='audio_task_reset', width='stretch',
@@ -8383,29 +8669,31 @@ elif mode == 'Audio':
 				# ---------- Top-P ------------
 				with inf_c1:
 					st.slider( label='Top-P', min_value=0.0, max_value=1.0, step=0.01,
-						key='audio_top_percent', help=cfg.TOP_P )
+						key='audio_top_percent', help=cfg.TOP_P, disabled=provider_name == 'Mistral' )
 				
 				# ---------- Temperature ------------
 				with inf_c2:
-					st.slider( label='Temperature', min_value=0.0, max_value=2.0, step=0.01,
-						key='audio_temperature', help=cfg.TEMPERATURE )
+					st.slider( label='Temperature', min_value=0.0,
+						max_value=1.0 if provider_name == 'Mistral' else 2.0, step=0.01,
+						key='audio_temperature', help=cfg.TEMPERATURE,
+						disabled=provider_name == 'Mistral' and audio_task != 'Transcribe' )
 				
 				# ---------- Frequency Penalty ------------
 				with inf_c3:
 					st.slider( label='Frequency Penalty', min_value=-2.0, max_value=2.0, step=0.01,
-						key='audio_frequency_penalty', help=cfg.FREQUENCY_PENALTY )
+						key='audio_frequency_penalty', help=cfg.FREQUENCY_PENALTY, disabled=provider_name == 'Mistral' )
 				
 				# ---------- Presence Penalty ------------
 				with inf_c4:
 					st.slider( label='Presence Penalty', min_value=-2.0, max_value=2.0, step=0.01,
-						key='audio_presence_penalty', help=cfg.PRESENCE_PENALTY )
+						key='audio_presence_penalty', help=cfg.PRESENCE_PENALTY, disabled=provider_name == 'Mistral' )
 					st.session_state[ 'audio_presense_penalty' ] = st.session_state.get(
 						'audio_presence_penalty', 0.0 )
 				
 				# ---------- Max Tokens ------------
 				with inf_c5:
 					st.slider( label='Max Tokens', min_value=0, max_value=100000, step=500,
-						key='audio_max_tokens', help=cfg.MAX_OUTPUT_TOKENS )
+						key='audio_max_tokens', help=cfg.MAX_OUTPUT_TOKENS, disabled=provider_name == 'Mistral' )
 				
 				ctl_c1, ctl_c2, ctl_c3, ctl_c4 = st.columns( [ 0.25, 0.25, 0.25, 0.25 ],
 					gap='xxsmall', border=True )
@@ -8413,11 +8701,11 @@ elif mode == 'Audio':
 				# ---------- Include ------------
 				with ctl_c1:
 					st.multiselect( label='Include', options=include_options, key='audio_include',
-						placeholder='Options', help=cfg.INCLUDE )
+						placeholder='Options', help=cfg.INCLUDE, disabled=provider_name == 'Mistral' )
 				
 				# ---------- Store ------------
 				with ctl_c2:
-					st.toggle( label='Store', key='audio_store', help=cfg.STORE )
+					st.toggle( label='Store', key='audio_store', help=cfg.STORE, disabled=provider_name == 'Mistral' )
 				
 				# ---------- Stream ------------
 				with ctl_c3:
@@ -8426,8 +8714,13 @@ elif mode == 'Audio':
 				# ---------- Background ------------
 				with ctl_c4:
 					st.toggle( label='Background', key='audio_background',
-						help=cfg.BACKGROUND_MODE )
+						help=cfg.BACKGROUND_MODE, disabled=provider_name == 'Mistral' )
 				
+				if provider_name == 'Mistral' and audio_task == 'Text-to-Speech':
+					st.number_input( label='Expressiveness', min_value=1.0, max_value=4.0,
+						step=0.1, key='audio_expressiveness', value=None,
+						help='Blank uses the provider default.' )
+
 				# ----- Reset Button -----
 				st.button( label='Reset', key='audio_inference_reset', width='stretch',
 					on_click=reset_audio_inference_controls, icon='🔄' )
@@ -8488,18 +8781,18 @@ elif mode == 'Audio':
 			# ----- Instruction Text -----
 			with in_left:
 				st.text_area( label='Enter Text', height=140, width='stretch',
-					key='audio_system_instructions', help=cfg.SYSTEM_INSTRUCTIONS )
+					key='audio_system_instructions', help=cfg.SYSTEM_INSTRUCTIONS, disabled=provider_name == 'Mistral' )
 			
 			# ------ Template Selection ------
 			with in_right:
 				st.selectbox( label='Category', options=audio_prompt_categories, index=None,
-					key='audio_prompt_category', placeholder='Select Category',
+					key='audio_prompt_category', placeholder='Select Category', disabled=provider_name == 'Mistral',
 					help='Limits prompt templates to categories associated with audio workflows.',
 					on_change=reset_prompt_template_selection, args=('audio_prompt_id',), )
 				
 				st.selectbox( label='Use Template', options=audio_prompt_ids, index=None,
 					key='audio_prompt_id', placeholder='Select Template',
-					disabled=not audio_prompt_ids,
+					disabled=not audio_prompt_ids or provider_name == 'Mistral',
 					format_func=lambda prompt_id: format_prompt_option( prompt_id,
 						audio_prompt_options, ),
 					help='Loads the selected prompt into the Audio system-instruction field.',
@@ -8520,7 +8813,7 @@ elif mode == 'Audio':
 		# ------------------------------------------------------------------
 		# Audio Workflows
 		# ------------------------------------------------------------------
-		workflows = [ 'Transcribe / Translate', 'Text-to-Speech', 'Playback' ]
+		workflows = [ 'Transcribe' if provider_name == 'Mistral' else 'Transcribe / Translate', 'Text-to-Speech', 'Playback' ]
 		tab_process, tab_tts, tab_playback = st.tabs( workflows )
 		
 		# ----- Audio Process -----
@@ -8547,13 +8840,15 @@ elif mode == 'Audio':
 			with audio_prompt_c1:
 				transcription_prompt = st.text_area( label='Transcription Prompt',
 					key='transcription_prompt', height=80, width='stretch',
-					placeholder=('Optional transcription prompt or vocabulary/context hints.') )
+					placeholder=('Optional transcription prompt or vocabulary/context hints.'), disabled=provider_name == 'Mistral' )
 			
 			# ---------- Translation ------------
 			with audio_prompt_c2:
-				translation_prompt = st.text_area( label='Translation Prompt',
+				translation_prompt = ''
+				if provider_name != 'Mistral':
+					translation_prompt = st.text_area( label='Translation Prompt',
 					key='translation_prompt', height=80, width='stretch',
-					placeholder='Optional translation prompt or instructions.' )
+					placeholder='Optional translation prompt or instructions.', disabled=provider_name == 'Mistral' )
 			
 			# ------------------------------------------------------------------
 			# Audio Source Resolution
@@ -8585,9 +8880,9 @@ elif mode == 'Audio':
 					with st.spinner( 'Processing audio…' ):
 						try:
 							selected_task = st.session_state.get( 'audio_task' )
-							if selected_task not in [ 'Transcribe', 'Translate' ]:
+							if selected_task not in get_audio_task_options( ) or selected_task == 'Text-to-Speech':
 								st.warning(
-									'Select Transcribe or Translate before processing audio.' )
+									'Select a supported transcription or translation task before processing audio.' )
 							
 							elif not audio_path:
 								st.warning( 'Upload or record audio before processing.' )
@@ -8660,8 +8955,11 @@ elif mode == 'Audio':
 									append_audio_message( 'user', tts_input.strip( ) )
 									append_audio_message( 'assistant',
 										'Text-to-speech audio generated successfully.' )
-									st.audio( audio_bytes, format=get_audio_mime_type(
-										st.session_state.get( 'audio_response_format', 'mp3' ) ) )
+									if provider_name != 'Mistral' or st.session_state.get( 'audio_last_format' ) != 'pcm':
+										st.audio( audio_bytes, format=get_audio_mime_type(
+											st.session_state.get( 'audio_last_format', 'mp3' ) if provider_name == 'Mistral' else st.session_state.get( 'audio_response_format', 'mp3' ) ) )
+									else:
+										st.caption( 'Raw PCM audio is available for download.' )
 								else:
 									st.warning( 'No audio bytes were returned.' )
 						
@@ -8676,7 +8974,7 @@ elif mode == 'Audio':
 					st.rerun( )
 			
 			if st.session_state.get( 'audio_output_bytes' ):
-				audio_format = st.session_state.get( 'audio_response_format', 'mp3' ) or 'mp3'
+				audio_format = st.session_state.get( 'audio_last_format', 'mp3' ) if provider_name == 'Mistral' else st.session_state.get( 'audio_response_format', 'mp3' ) or 'mp3'
 				audio_extension = get_audio_file_extension( audio_format )
 				audio_mime_type = get_audio_mime_type( audio_format )
 				st.download_button( label='Download Audio',
@@ -8688,8 +8986,11 @@ elif mode == 'Audio':
 		with tab_playback:
 			st.caption( 'Playback generated output, uploaded/recorded audio, or a local file.' )
 			if st.session_state.get( 'audio_output_bytes' ):
-				st.audio( st.session_state.get( 'audio_output_bytes' ), format=get_audio_mime_type(
-					st.session_state.get( 'audio_response_format', 'mp3' ) ) )
+				output_format = st.session_state.get( 'audio_last_format', 'mp3' ) if provider_name == 'Mistral' else st.session_state.get( 'audio_response_format', 'mp3' )
+				if output_format != 'pcm':
+					st.audio( st.session_state[ 'audio_output_bytes' ], format=get_audio_mime_type( output_format ) )
+				else:
+					st.caption( 'Raw PCM audio is available for download.' )
 			
 			playback_path = (st.session_state.get( 'audio_upload_path' ) or st.session_state.get(
 				'audio_recorded_path' ) or st.session_state.get( 'audio_output_path' ) or '')
@@ -8769,7 +9070,9 @@ elif mode == 'Document Q&A':
 			[ ],
 		'docqna_active_docs': [ ], 'docqna_source': '', 'docqna_multi_mode': False,
 		'docqna_answer': '', 'docqna_sources': [ ], 'docqna_prompt_category': None,
-		'docqna_prompt_id': None, 'docqna_system_instructions': '', 'doc_bytes': { }, }
+		'docqna_prompt_id': None, 'docqna_system_instructions': '', 'doc_bytes': { },
+		'docqna_cache': False, 'docqna_cache_ttl': '', 'docqna_random_seed': None,
+		'docqna_json_schema': '', }
 	
 	for key, value in docqna_defaults.items( ):
 		if key not in st.session_state:
@@ -8989,7 +9292,7 @@ elif mode == 'Document Q&A':
 		st.session_state[ 'last_answer' ] = ''
 		st.session_state[ 'last_sources' ] = [ ]
 	
-	def run_document_query( prompt: str ) -> str:
+	def run_document_query( prompt: str, stream_handler: Optional[ Callable[ [ str ], None ] ]=None ) -> str:
 		"""Run Document Q&A query.
 		
 		Purpose:
@@ -8998,6 +9301,7 @@ elif mode == 'Document Q&A':
 		
 		Args:
 		    prompt (str): User question submitted for the active document.
+		    stream_handler (Optional[ Callable[ [ str ], None ] ]): Text delta callback.
 		
 		Returns:
 		    str: Provider-generated document-grounded answer.
@@ -9082,6 +9386,10 @@ elif mode == 'Document Q&A':
 					context=context,
 					max_tools=int( st.session_state.get( 'docqna_max_calls', 0, ) or 0 ), )
 			
+			elif provider_name in ( 'Claude', 'Mistral' ):
+				answer = docqna.generate_text( **build_native_chat_kwargs( provider_name, 'docqna',
+					user_input, model, context, stream_handler ) )
+
 			else:
 				raise ValueError( f'Unsupported Document Q&A provider: {provider_name}' )
 			
@@ -9107,7 +9415,13 @@ elif mode == 'Document Q&A':
 				st.session_state[ 'docqna_sources' ] = sources
 				st.session_state[ 'last_sources' ] = sources
 			
-			usage_response = getattr( docqna, 'response', None )
+			elif provider_name in ( 'Claude', 'Mistral' ):
+				sources = docqna.get_sources( )
+				st.session_state[ 'docqna_sources' ] = sources
+				st.session_state[ 'last_sources' ] = sources
+
+			usage_response = ({ 'usage': docqna.get_usage( ) } if provider_name in
+				( 'Claude', 'Mistral' ) else getattr( docqna, 'response', None ))
 			
 			if usage_response is not None:
 				update_token_counters( usage_response )
@@ -9715,6 +10029,100 @@ elif mode == 'Document Q&A':
 						
 						st.rerun( )
 		
+		elif provider_name in ( 'Claude', 'Mistral' ):
+			with st.expander( label='Mind Controls', icon='🧠', expanded=False, width='stretch' ):
+				with st.expander( label='LLM Settings', expanded=False, width='stretch' ):
+					llm_c1, llm_c2 = st.columns( [ 0.50, 0.50 ], border=True )
+					if st.session_state.get( 'docqna_model' ) not in model_options:
+						st.session_state[ 'docqna_model' ] = None
+					with llm_c1:
+						st.selectbox( label='Select LLM', options=model_options,
+							key='docqna_model', index=None, placeholder='Options' )
+					selected_model = st.session_state.get( 'docqna_model' )
+					reasoning_options = docqna.get_reasoning_options( selected_model ) if selected_model else [ ]
+					if st.session_state.get( 'docqna_reasoning' ) not in reasoning_options:
+						st.session_state[ 'docqna_reasoning' ] = None
+					with llm_c2:
+						st.selectbox( label='Reasoning', options=reasoning_options,
+							key='docqna_reasoning', index=None, disabled=not reasoning_options )
+					if st.button( label='Reset', key='docqna_model_reset', width='stretch', icon='🔄' ):
+						for key in ( 'docqna_model', 'docqna_reasoning' ):
+							st.session_state.pop( key, None )
+						st.rerun( )
+
+				with st.expander( label='Inference Settings', expanded=False, width='stretch' ):
+					prm_c1, prm_c2 = st.columns( [ 0.50, 0.50 ], border=True )
+					with prm_c1:
+						st.number_input( label='Max Tokens', min_value=0, step=500,
+							key='docqna_max_tokens', help=cfg.MAX_OUTPUT_TOKENS )
+					with prm_c2:
+						if not st.session_state.get( 'docqna_top_k' ):
+							st.session_state[ 'docqna_top_k' ] = 6
+						st.number_input( label='Retrieved Chunks', min_value=1, max_value=30,
+							key='docqna_top_k', help='Number of locally retrieved document chunks.' )
+					if provider_name == 'Mistral':
+						inf_c1, inf_c2, inf_c3, inf_c4 = st.columns( [ 0.25, 0.25, 0.25, 0.25 ], border=True )
+						with inf_c1:
+							st.slider( label='Temperature', min_value=0.0, max_value=1.0, step=0.01,
+								key='docqna_temperature', help=cfg.TEMPERATURE )
+						with inf_c2:
+							st.slider( label='Top-P', min_value=0.0, max_value=1.0, step=0.01,
+								key='docqna_top_percent', help=cfg.TOP_P )
+						with inf_c3:
+							st.slider( label='Frequency Penalty', min_value=-2.0, max_value=2.0, step=0.01,
+								key='docqna_frequency_penalty', help=cfg.FREQUENCY_PENALTY )
+						with inf_c4:
+							st.slider( label='Presence Penalty', min_value=-2.0, max_value=2.0, step=0.01,
+								key='docqna_presence_penalty', help=cfg.PRESENCE_PENALTY )
+						st.number_input( label='Random Seed', min_value=0, step=1,
+							key='docqna_random_seed', value=None )
+					if st.button( label='Reset', key='docqna_inference_reset', width='stretch', icon='🔄' ):
+						for key in ( 'docqna_max_tokens', 'docqna_top_k', 'docqna_temperature',
+							'docqna_top_percent', 'docqna_frequency_penalty', 'docqna_presence_penalty',
+							'docqna_random_seed' ):
+							st.session_state.pop( key, None )
+						st.rerun( )
+
+				with st.expander( label='Tool Settings', expanded=False, width='stretch' ):
+					tool_c1, tool_c2 = st.columns( [ 0.50, 0.50 ], border=True )
+					with tool_c1:
+						st.multiselect( label='Tools', options=tool_options, key='docqna_tools', help=cfg.TOOLS )
+					with tool_c2:
+						st.selectbox( label='Tool Choice', options=choice_options,
+							key='docqna_tool_choice', index=None, disabled=not st.session_state[ 'docqna_tools' ] )
+					if provider_name == 'Mistral':
+						if st.session_state[ 'docqna_tools' ]:
+							st.session_state[ 'docqna_parallel_tools' ] = False
+						st.toggle( label='Parallel Tools', key='docqna_parallel_tools',
+							disabled=bool( st.session_state[ 'docqna_tools' ] ) )
+					if st.button( label='Reset', key='docqna_tools_reset', width='stretch', icon='🔄' ):
+						for key in ( 'docqna_tools', 'docqna_tool_choice', 'docqna_parallel_tools' ):
+							st.session_state.pop( key, None )
+						st.rerun( )
+
+				with st.expander( label='Response Settings', expanded=False, width='stretch' ):
+					resp_c1, resp_c2 = st.columns( [ 0.50, 0.50 ], border=True )
+					with resp_c1:
+						st.selectbox( label='Response Format', options=format_options,
+							key='docqna_response_format', index=None )
+					with resp_c2:
+						st.toggle( label='Stream', key='docqna_stream', help=cfg.STREAM )
+					if st.session_state.get( 'docqna_response_format' ) == 'json_schema':
+						st.text_area( label='Response Schema', key='docqna_json_schema', height=100 )
+					st.text_input( label='Stop Sequences', key='docqna_stops_input', help=cfg.STOP_SEQUENCE )
+					if provider_name == 'Claude':
+						cache_c1, cache_c2 = st.columns( [ 0.50, 0.50 ], border=True )
+						with cache_c1:
+							st.toggle( label='Prompt Cache', key='docqna_cache' )
+						with cache_c2:
+							st.selectbox( label='Cache Lifetime', options=[ '', '5m', '1h' ],
+								key='docqna_cache_ttl', disabled=not st.session_state[ 'docqna_cache' ] )
+					if st.button( label='Reset', key='docqna_response_reset', width='stretch', icon='🔄' ):
+						for key in ( 'docqna_response_format', 'docqna_json_schema', 'docqna_stream',
+							'docqna_stops_input', 'docqna_cache', 'docqna_cache_ttl' ):
+							st.session_state.pop( key, None )
+						st.rerun( )
+
 		# ------------------------------------------------------------------
 		# Expander —  System Instructions
 		# ------------------------------------------------------------------
@@ -9855,12 +10263,37 @@ elif mode == 'Document Q&A':
 			with st.chat_message( message.get( 'role', 'assistant' ), ):
 				st.markdown( message.get( 'content', '' ) )
 		
+		if provider_name in ( 'Claude', 'Mistral' ) and st.session_state.get( 'docqna_sources' ):
+			with st.expander( label='Sources', icon='🔎', expanded=False ):
+				for source in st.session_state[ 'docqna_sources' ]:
+					st.json( source )
+
 		if prompt := st.chat_input( 'Ask a question about the document' ):
 			st.session_state[ 'docqna_messages' ].append( { 'role': 'user', 'content': prompt, } )
 			
 			try:
 				with st.spinner( f'Querying {provider_name}…' ):
-					response = run_document_query( prompt )
+					if provider_name in ( 'Claude', 'Mistral' ) and st.session_state.get( 'docqna_stream' ):
+						placeholder = st.empty( )
+						chunks: List[ str ] = [ ]
+
+						def on_document_chunk( chunk: str ) -> None:
+							"""Display a Document Q&A text delta.
+
+							Purpose:
+								Render the accumulated streamed response.
+
+							Args:
+								chunk (str): Provider text fragment.
+
+							Returns:
+								None.
+							"""
+							chunks.append( chunk )
+							placeholder.markdown( ''.join( chunks ) )
+						response = run_document_query( prompt, on_document_chunk )
+					else:
+						response = run_document_query( prompt )
 				
 				st.session_state[ 'docqna_messages' ].append(
 					{ 'role': 'assistant', 'content': response, } )

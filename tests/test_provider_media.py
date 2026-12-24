@@ -118,10 +118,27 @@ def test_embeddings( transport: tuple ) -> None:
 	data = { 'id': '1', 'object': 'list', 'model': 'test', 'usage': { 'prompt_tokens': 2 }, 'data': [ item ] }
 	replies.extend( [ data, dict( data, data=[ item, dict( item, index=1 ) ] ) ] )
 	assert wrapper.create( 'text' ) == [ 0.5 ]
-	assert wrapper.create( [ 'one', 'two' ], dimensions=1 ) == [ [ 0.5 ], [ 0.5 ] ]
+	assert wrapper.create( [ 'one', 'two' ], model='codestral-embed', dimensions=1 ) == [ [ 0.5 ], [ 0.5 ] ]
 	assert wrapper.get_usage( )[ 'prompt_tokens' ] == 2
+	assert 'output_dimension' not in json.loads( calls[ 0 ].content )
+	request = json.loads( calls[ 1 ].content )
+	assert request[ 'model' ] == 'codestral-embed'
+	assert request[ 'output_dimension' ] == 1
+	assert request[ 'encoding_format' ] == 'float'
+	assert request[ 'output_dtype' ] == 'float'
+	assert not wrapper.supports_dimensions( 'mistral-embed' )
+	assert wrapper.supports_dimensions( 'codestral-embed' )
+	assert max( wrapper.dimension_options ) == 3072
 	with pytest.raises( Error ):
 		wrapper.create( 'text', dimensions=0 )
+	with pytest.raises( Error, match='Custom dimensions' ):
+		wrapper.create( 'text', dimensions=1 )
+	with pytest.raises( Error, match='Custom dimensions' ):
+		wrapper.create( 'text', model='codestral-embed', dimensions=3073 )
+	with pytest.raises( Error, match='numeric float encoding' ):
+		wrapper.create( 'text', format='base64' )
+	with pytest.raises( Error, match='unpacked' ):
+		wrapper.create( 'text', model='codestral-embed', dtype='binary' )
 	assert len( calls ) == 2
 
 def test_speech( transport: tuple ) -> None:
@@ -168,21 +185,82 @@ def test_ocr( transport: tuple ) -> None:
 	assert wrapper.extract_annotations( ) == '{}'
 
 def test_conversations( transport: tuple ) -> None:
-	"""Retrieve a generated image and query one or more document libraries."""
+	"""Retrieve all generated images and query one or more document libraries."""
 	_, client, calls, replies = transport
 	images = mistral.Images( )
 	images.client = client
 	message = { 'type': 'message.output', 'object': 'entry', 'role': 'assistant', 'id': 'entry_1',
-		'content': [ { 'type': 'tool_file', 'file_id': 'image_1', 'tool': 'image_generation' } ] }
+		'content': [ { 'type': 'tool_file', 'file_id': 'image_1', 'tool': 'image_generation' },
+			{ 'type': 'tool_file', 'file_id': 'image_2', 'tool': 'image_generation' } ] }
 	record = { 'object': 'conversation.response', 'conversation_id': '1', 'usage': { }, 'outputs': [ message ] }
 	answer = dict( record, outputs=[ dict( message, content='found' ) ] )
-	replies.extend( [ record, httpx2.Response( 200, content=b'png', headers={ 'content-type': 'application/octet-stream' } ), answer, answer ] )
-	assert images.generate( 'draw', 'test' ) == b'png'
+	replies.extend( [ record,
+		httpx2.Response( 200, content=b'png', headers={ 'content-type': 'application/octet-stream' } ),
+		httpx2.Response( 200, content=b'png2', headers={ 'content-type': 'application/octet-stream' } ),
+		answer, answer ] )
+	assert images.generate( 'draw', 'mistral-medium-latest' ) == b'png'
+	assert images.generated_images == [ b'png', b'png2' ]
+	assert images.file_id == 'image_1'
+	assert 'image_1' in calls[ 1 ].url.path
+	assert 'image_2' in calls[ 2 ].url.path
+	assert json.loads( calls[ 0 ].content )[ 'tools' ] == [ { 'type': 'image_generation' } ]
 	libraries = mistral.Libraries( )
 	libraries.client = client
 	assert libraries.search( 'first', 'question', 'test' ) == 'found'
 	assert libraries.survey( [ 'first', 'second' ], 'question', 'test' ) == 'found'
 	assert json.loads( calls[ -1 ].content )[ 'tools' ][ 0 ][ 'library_ids' ] == [ 'first', 'second' ]
+
+@pytest.mark.parametrize( 'stream', [ False, True ] )
+def test_builtin_tools( transport: tuple, stream: bool ) -> None:
+	"""Exercise Mistral Conversations tool routing and source retention.
+
+	Purpose:
+		Verify web search and code interpreter requests, history, source extraction and token
+		usage through the same Chat interface for synchronous and streamed responses.
+
+	Args:
+		transport (tuple): Offline clients, recorded requests and response fixtures.
+		stream (bool): Whether to supply a streaming provider response.
+
+	Returns:
+		None.
+	"""
+	_, client, calls, replies = transport
+	chat = mistral.Chat( )
+	chat.client = client
+	reference = { 'type': 'tool_reference', 'title': 'Source', 'url': 'https://example.com',
+		'tool': 'web_search' }
+	usage = { 'prompt_tokens': 2, 'completion_tokens': 1, 'total_tokens': 3 }
+	if stream:
+		events = [
+			{ 'type': 'message.output.delta', 'id': 'entry_1', 'role': 'assistant',
+				'content': { 'type': 'text', 'text': 'answer' } },
+			{ 'type': 'message.output.delta', 'id': 'entry_1', 'role': 'assistant', 'content': reference },
+			{ 'type': 'conversation.response.done', 'usage': usage } ]
+		data = ''.join( 'event: ' + event[ 'type' ] + '\ndata: ' + json.dumps( event ) + '\n\n'
+			for event in events )
+		replies.append( httpx2.Response( 200, text=data, headers={ 'content-type': 'text/event-stream' } ) )
+	else:
+		message = { 'type': 'message.output', 'object': 'entry', 'role': 'assistant', 'id': 'entry_1',
+			'content': [ { 'type': 'text', 'text': 'answer' }, reference ] }
+		replies.append( { 'object': 'conversation.response', 'conversation_id': '1',
+			'usage': usage, 'outputs': [ message ] } )
+
+	assert chat.generate_text( 'question', 'mistral-medium-latest', instruct='brief',
+		tools=[ 'web_search', 'code_interpreter' ], history=[ { 'role': 'user', 'content': 'prior' } ],
+		stream=stream ) == 'answer'
+	assert chat.get_sources( )[ 0 ][ 'url' ] == reference[ 'url' ]
+	assert chat.get_usage( )[ 'total_tokens' ] == 3
+	assert chat.response[ 'usage' ][ 'total_tokens' ] == 3
+	assert len( calls ) == 1
+	assert calls[ 0 ].url.path.endswith( '/conversations' )
+	request = json.loads( calls[ 0 ].content )
+	assert request[ 'tools' ] == [ { 'type': 'web_search' }, { 'type': 'code_interpreter' } ]
+	assert request[ 'instructions' ] == 'brief'
+	assert request[ 'inputs' ][ 0 ][ 'content' ] == 'prior'
+	assert request[ 'inputs' ][ 1 ][ 'content' ] == 'question'
+	assert request[ 'completion_args' ][ 'max_tokens' ] == 4096
+
 
 def test_library_management( transport: tuple, tmp_path: Path ) -> None:
 	"""Exercise the library and indexed document lifecycle with real SDK routing."""
@@ -418,12 +496,18 @@ def test_rejected_settings( transport: tuple ) -> None:
 def test_document_qna_and_model_options( transport: tuple, module: object ) -> None:
 	"""Check the application's document and vision model interfaces."""
 	anthropic, mistral_client, calls, replies = transport
-	wrapper = module.DocumentQnA( )
+	wrapper = module.Chat( )
 	wrapper.client = anthropic if module is claude else mistral_client
 	replies.append( CLAUDE_MESSAGE if module is claude else MISTRAL_MESSAGE )
 	assert wrapper.generate_text( 'Document context: body. Question: what is the topic?', 'test' ) == 'answer'
 	assert module.Files( ).model_options == wrapper.model_options
-	assert module.Images( ).analysis_model_options == module.Images( ).model_options
+	images = module.Images( )
+	if module is claude:
+		assert images.analysis_model_options == images.model_options
+	else:
+		assert set( images.model_options ) < set( images.analysis_model_options )
+		assert 'mistral-small-latest' in images.analysis_model_options
+		assert 'mistral-small-latest' not in images.model_options
 	assert len( calls ) == 1
 
 
@@ -443,7 +527,9 @@ def test_mistral_app_controls( transport: tuple, tmp_path: Path ) -> None:
 		'data': [ { 'index': 1, 'object': 'embedding', 'embedding': [ 0.5 ] },
 			{ 'index': 0, 'object': 'embedding', 'embedding': [ 0.25 ] } ] } )
 	assert embeddings.create( [ 'first', 'second' ], format='float' ) == [ [ 0.25 ], [ 0.5 ] ]
-	assert json.loads( calls[ -1 ].content )[ 'output_dtype' ] == 'float'
+	request = json.loads( calls[ -1 ].content )
+	assert request[ 'output_dtype' ] == 'float'
+	assert request[ 'encoding_format' ] == 'float'
 	speech = mistral.TTS( )
 	speech.client = client
 	replies.append( { 'audio_data': 'YWJj' } )
@@ -461,6 +547,6 @@ def test_mistral_app_controls( transport: tuple, tmp_path: Path ) -> None:
 def test_application_scope( ) -> None:
 	"""Check that unrelated resource wrappers and unsupported native APIs are absent."""
 	for module in ( claude, mistral ):
-		assert not { 'Batches', 'Skills', 'Agents', 'Conversations', 'Classifiers', 'FIM' }.intersection( vars( module ) )
+		assert not { 'Batches', 'Skills', 'Agents', 'Conversations', 'Classifiers', 'FIM', 'DocumentQnA' }.intersection( vars( module ) )
 	assert not { 'Embeddings', 'TTS', 'Transcription', 'VectorStores' }.intersection( vars( claude ) )
 	assert not { 'VectorStores', 'Translation' }.intersection( vars( mistral ) )

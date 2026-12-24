@@ -833,16 +833,6 @@ class Chat( Mistral ):
 		"""
 		return self.tool_calls
 
-class DocumentQnA( Chat ):
-	"""Answer questions using document context prepared by Boo.
-
-	Purpose:
-		Reuse the native Chat generation and streaming interface for document questions.
-		The application supplies extracted document text in the user prompt.
-		Uploaded-file questions are handled by Files.search and Files.survey.
-	"""
-
-
 class Images( Mistral ):
 	"""Analyze images with Mistral.
 

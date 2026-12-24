@@ -626,7 +626,6 @@ class WebSearch( BaseModel ):
 		arbitrary_types_allowed = True
 		extra = 'ignore'
 
-
 class ComputerUse( BaseModel ):
 	'''
 

@@ -81,7 +81,7 @@
     <text x="112" y="795" class="body">Selected provider + supported mode → provider module and operation</text>
     <g transform="translate(1470 746)">
       <rect width="410" height="52" rx="14" fill="#202a3d" stroke="#3b4b65"/>
-      <text x="205" y="33" class="small" text-anchor="middle">Shared UI contracts · provider-specific behavior</text>
+      <text x="205" y="33" class="small" text-anchor="middle">config.py · environment keys · Streamlit session state</text>
     </g>
   </g>
 
@@ -161,18 +161,18 @@
     <text x="743" y="1448" class="small">availability is distinct from local retrieval.</text>
 
     <rect x="1346" y="1124" width="570" height="362" rx="20" fill="url(#local)" stroke="#51466e" stroke-width="1.5"/>
-    <text x="1374" y="1168" class="eyebrow" style="fill:#c5b4ff">APPLICATION STATE &amp; DATA</text>
+    <text x="1374" y="1168" class="eyebrow" style="fill:#c5b4ff">LOCAL PERSISTENCE</text>
     <text x="1374" y="1208" class="label">SQLite · stores/sqlite</text>
     <text x="1374" y="1249" class="body">chat_history · embeddings · Prompts</text>
     <text x="1374" y="1281" class="body">Imported data tables · governed assets</text>
     <path d="M1374 1310h510" stroke="#4b4065" stroke-width="1"/>
-    <text x="1374" y="1343" class="small">config.py + environment-backed API keys</text>
-    <text x="1374" y="1369" class="small">Provider, mode, model, and workflow state</text>
-    <text x="1374" y="1395" class="small">persisted in Streamlit session state</text>
-    <text x="1374" y="1448" class="micro" style="fill:#c5b4ff">PROMPTS · EXPORT · DATA MANAGEMENT</text>
+    <text x="1374" y="1343" class="small">chat_history · embeddings · Prompts</text>
+    <text x="1374" y="1369" class="small">Imported tables · documents · chunks · images</text>
+    <text x="1374" y="1395" class="small">AI asset metadata and application records</text>
+    <text x="1374" y="1448" class="micro" style="fill:#c5b4ff">LOCAL DATA WORKFLOWS</text>
   </g>
 
-  <path d="M256 1058v36h113v30M624 1058v36h376v30M992 1058v36M1360 1058v36h-360v30M1736 1058v36h-105v30" fill="none" stroke="#7486a1" stroke-width="2"/>
+  <path d="M256 1058v32M624 1058v32M992 1058v32M1360 1058v32M1736 1058v32M256 1090h1480" fill="none" stroke="#7486a1" stroke-width="2"/><path d="M369 1090v34" class="line"/>
   <circle cx="369" cy="1094" r="5" fill="#78ddd2"/><circle cx="1000" cy="1094" r="5" fill="#e9b66e"/><circle cx="1631" cy="1094" r="5" fill="#c5b4ff"/>
 
   <g transform="translate(84 1530)">

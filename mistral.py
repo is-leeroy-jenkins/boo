@@ -250,7 +250,7 @@ class Chat( Mistral ):
 		Returns:
 			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ 'mistral-small-latest', 'mistral-medium-latest', 'mistral-large-latest' ]
+		return cfg.MISTRAL_MODELS.copy( )
 
 	@property
 	def reasoning_options( self ) -> List[ str ]:
@@ -1004,7 +1004,7 @@ class Images( Mistral ):
 		Returns:
 			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ 'mistral-medium-latest', 'mistral-large-latest' ]
+		return cfg.MISTRAL_GENERATION.copy( )
 
 	@property
 	def analysis_model_options( self ) -> List[ str ]:
@@ -1016,7 +1016,7 @@ class Images( Mistral ):
 		Returns:
 			List[ str ]: Vision model identifiers.
 		"""
-		return [ 'mistral-small-latest', 'mistral-medium-latest', 'mistral-large-latest' ]
+		return cfg.MISTRAL_ANALYSIS.copy( )
 
 	@property
 	def mime_options( self ) -> List[ str ]:
@@ -1278,7 +1278,7 @@ class Embeddings( Mistral ):
 		Returns:
 			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ 'mistral-embed', 'codestral-embed' ]
+		return cfg.MISTRAL_EMBEDDINGS.copy( )
 
 	@property
 	def encoding_options( self ) -> List[ str ]:
@@ -1433,6 +1433,11 @@ class TTS( Mistral ):
 		voice (Optional[ str ]): Account voice identifier.
 		format (Optional[ str ]): Audio output format.
 		response (Optional[ Dict[ str, Any ] ]): Most recent provider response.
+		request (Optional[ Dict[ str, Any ] ]): Current speech request.
+		stream (Optional[ bool ]): Stream audio chunks.
+		expressiveness (Optional[ float ]): Voice expressiveness from 1 to 4.
+		voices (Optional[ List[ str ] ]): Cached account voice identifiers.
+		stream_handler (Optional[ Callable[[bytes], None] ]): Optional audio chunk callback.
 	"""
 
 	text: Optional[ str ]
@@ -1440,8 +1445,13 @@ class TTS( Mistral ):
 	voice: Optional[ str ]
 	format: Optional[ str ]
 	response: Optional[ Dict[ str, Any ] ]
+	request: Optional[ Dict[ str, Any ] ]
+	stream: Optional[ bool ]
+	expressiveness: Optional[ float ]
+	voices: Optional[ List[ str ] ]
+	stream_handler: Optional[ Callable[[bytes], None] ]
 
-	def __init__( self, model: str='voxtral-mini-tts-latest' ) -> None:
+	def __init__( self, model: str='voxtral-mini-tts-3-0' ) -> None:
 		"""Initialize TTS state.
 
 		Purpose:
@@ -1460,6 +1470,11 @@ class TTS( Mistral ):
 		self.voice = None
 		self.format = None
 		self.response = { }
+		self.request = { }
+		self.stream = False
+		self.expressiveness = None
+		self.voices = [ ]
+		self.stream_handler = None
 
 	@property
 	def model_options( self ) -> List[ str ]:
@@ -1471,7 +1486,7 @@ class TTS( Mistral ):
 		Returns:
 			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ 'voxtral-mini-tts-latest' ]
+		return cfg.MISTRAL_TTS.copy( )
 
 	@property
 	def format_options( self ) -> List[ str ]:
@@ -1495,7 +1510,7 @@ class TTS( Mistral ):
 		Returns:
 			List[ str ]: Voice identifiers.
 		"""
-		return self.list_voices( )
+		return self.voices.copy( )
 
 	def list_voices( self ) -> List[ str ]:
 		"""Discover account voices.
@@ -1520,7 +1535,8 @@ class TTS( Mistral ):
 				if not cursor:
 					break
 				page = voices_api.search( page_token=cursor )
-			return voices
+			self.voices = voices
+			return self.voices.copy( )
 		except Error:
 			raise
 		except Exception as e:
@@ -1531,7 +1547,7 @@ class TTS( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def create_speech( self, text: str, model: str, voice: str, format: str='mp3', file_path: str='' ) -> bytes:
+	def create_speech( self, text: str, model: str, voice: str, format: str='mp3', file_path: str='', stream: bool=False, expressiveness: Optional[ float ]=None, stream_handler: Optional[ Callable[[bytes], None] ]=None ) -> bytes:
 		"""Synthesize speech.
 
 		Purpose:
@@ -1543,6 +1559,9 @@ class TTS( Mistral ):
 			voice (str): Account voice identifier.
 			format (str): Audio output format. Defaults to 'mp3'.
 			file_path (str): Optional local output destination.
+			stream (bool): Receive streamed audio chunks. Defaults to False.
+			expressiveness (Optional[ float ]): Voice expressiveness from 1 to 4.
+			stream_handler (Optional[ Callable[[bytes], None] ]): Receives each decoded streaming chunk.
 
 		Returns:
 			bytes: Decoded audio bytes.
@@ -1556,16 +1575,44 @@ class TTS( Mistral ):
 			throw_if( 'voice', voice )
 			if format not in self.format_options:
 				raise ValueError( 'Unsupported audio format.' )
+			if type( stream ) is not bool:
+				raise TypeError( 'stream must be boolean.' )
+			if expressiveness is not None and (type( expressiveness ) not in ( int, float ) or not 1 <= expressiveness <= 4):
+				raise ValueError( 'Invalid expressiveness.' )
+			if stream_handler is not None and (not stream or not callable( stream_handler )):
+				raise ValueError( 'stream_handler requires streaming and a callable.' )
+			self.stream = stream
+			self.expressiveness = expressiveness
+			self.stream_handler = stream_handler
 			self.text = text
 			self.model = model
 			self.voice = voice
 			self.format = format
 			self.file_path = file_path
 			self.client = self.get_client( )
-			self.response = self.client.audio.speech.complete( input=self.text, model=self.model,
-				voice_id=self.voice, response_format=self.format,
-				stream=False ).model_dump( mode='json' )
-			audio = self.extract_audio( )
+			self.request = { 'input': self.text, 'model': self.model, 'voice_id': self.voice,
+				'response_format': self.format, 'stream': self.stream }
+			if self.expressiveness is not None:
+				self.request[ 'expressiveness' ] = self.expressiveness
+			if self.stream:
+				chunks = [ ]
+				self.response = { }
+				with self.client.audio.speech.complete( **self.request ) as events:
+					for event in events:
+						if event.event == 'speech.audio.delta':
+							chunk = base64.b64decode( event.data.audio_data, validate=True )
+							chunks.append( chunk )
+							if self.stream_handler is not None:
+								self.stream_handler( chunk )
+						elif event.event == 'speech.audio.done':
+							self.response = event.data.model_dump( mode='json' )
+						elif event.event == 'error':
+							raise RuntimeError( 'Speech stream failed.' )
+				audio = b''.join( chunks )
+				self.response[ 'audio_data' ] = base64.b64encode( audio ).decode( 'ascii' )
+			else:
+				self.response = self.client.audio.speech.complete( **self.request ).model_dump( mode='json' )
+				audio = self.extract_audio( )
 			if self.file_path:
 				Path( self.file_path ).write_bytes( audio )
 			return audio
@@ -1612,16 +1659,18 @@ class Transcription( Mistral ):
 	Attributes:
 		path (Optional[ str ]): Local file path.
 		language (Optional[ str ]): Optional transcription language code.
+		temperature (Optional[ float ]): Optional sampling temperature.
 		request (Optional[ Dict[ str, Any ] ]): Arguments for the current SDK request.
 		response (Optional[ Dict[ str, Any ] ]): Most recent provider response.
 	"""
 
 	path: Optional[ str ]
 	language: Optional[ str ]
+	temperature: Optional[ float ]
 	request: Optional[ Dict[ str, Any ] ]
 	response: Optional[ Dict[ str, Any ] ]
 
-	def __init__( self, model: str='voxtral-mini-transcribe-latest' ) -> None:
+	def __init__( self, model: str='voxtral-mini-transcribe-3-0' ) -> None:
 		"""Initialize Transcription state.
 
 		Purpose:
@@ -1637,6 +1686,7 @@ class Transcription( Mistral ):
 		self.model = model
 		self.path = None
 		self.language = None
+		self.temperature = None
 		self.request = { }
 		self.response = { }
 
@@ -1650,7 +1700,7 @@ class Transcription( Mistral ):
 		Returns:
 			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ 'voxtral-mini-transcribe-latest', 'voxtral-small-transcribe-latest' ]
+		return cfg.MISTRAL_TRANSCRIPTION.copy( )
 
 	@property
 	def mime_options( self ) -> List[ str ]:
@@ -1674,7 +1724,7 @@ class Transcription( Mistral ):
 		Returns:
 			List[ str ]: Language presets including automatic detection.
 		"""
-		return [ '', 'en', 'fr', 'es', 'de', 'it', 'pt', 'nl', 'hi', 'ar' ]
+		return [ 'auto', 'en', 'fr', 'es', 'de', 'it', 'pt', 'nl', 'hi', 'ar' ]
 
 	def build_request( self ) -> Dict[ str, Any ]:
 		"""Build a transcription upload.
@@ -1692,8 +1742,10 @@ class Transcription( Mistral ):
 			source = Path( self.path )
 			self.request = { 'model': self.model,
 				'file': { 'file_name': source.name, 'content': source.read_bytes( ) } }
-			if self.language:
+			if self.language not in ( '', 'auto' ):
 				self.request[ 'language' ] = self.language
+			if self.temperature is not None:
+				self.request[ 'temperature' ] = self.temperature
 			return self.request
 		except Error:
 			raise
@@ -1705,7 +1757,7 @@ class Transcription( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def transcribe( self, path: str, model: str, language: str='' ) -> str:
+	def transcribe( self, path: str, model: str, language: str='', temperature: Optional[ float ]=None ) -> str:
 		"""Transcribe an audio recording.
 
 		Purpose:
@@ -1714,7 +1766,8 @@ class Transcription( Mistral ):
 		Args:
 			path (str): Local file path.
 			model (str): Provider model identifier.
-			language (str): Optional transcription language code. Defaults to ''.
+			language (str): Language code; '' or 'auto' detects the language.
+			temperature (Optional[ float ]): Sampling temperature from 0 to 1.
 
 		Returns:
 			str: Transcribed text.
@@ -1727,6 +1780,9 @@ class Transcription( Mistral ):
 			throw_if( 'model', model )
 			if not isinstance( language, str ):
 				raise TypeError( 'language must be a string.' )
+			if temperature is not None and (type( temperature ) not in ( int, float ) or not 0 <= temperature <= 1):
+				raise ValueError( 'Invalid temperature.' )
+			self.temperature = temperature
 			self.path = path
 			self.model = model
 			self.language = language
@@ -1745,7 +1801,7 @@ class Transcription( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def transcribe_stream( self, path: str, model: str, language: str='' ) -> Iterator[ str ]:
+	def transcribe_stream( self, path: str, model: str, language: str='', temperature: Optional[ float ]=None ) -> Iterator[ str ]:
 		"""Stream transcription.
 
 		Purpose:
@@ -1754,7 +1810,8 @@ class Transcription( Mistral ):
 		Args:
 			path (str): Local file path.
 			model (str): Provider model identifier.
-			language (str): Optional transcription language code. Defaults to ''.
+			language (str): Language code; '' or 'auto' detects the language.
+			temperature (Optional[ float ]): Sampling temperature from 0 to 1.
 
 		Returns:
 			Iterator[ str ]: Incremental transcript fragments.
@@ -1767,6 +1824,9 @@ class Transcription( Mistral ):
 			throw_if( 'model', model )
 			if not isinstance( language, str ):
 				raise TypeError( 'language must be a string.' )
+			if temperature is not None and (type( temperature ) not in ( int, float ) or not 0 <= temperature <= 1):
+				raise ValueError( 'Invalid temperature.' )
+			self.temperature = temperature
 			self.path = path
 			self.model = model
 			self.language = language
@@ -1778,8 +1838,16 @@ class Transcription( Mistral ):
 					if event.event == 'transcription.text.delta':
 						self.response[ 'text' ] += event.data.text
 						yield event.data.text
+					elif event.event == 'transcription.language':
+						self.response[ 'language' ] = event.data.audio_language
+					elif event.event == 'transcription.segment':
+						self.response.setdefault( 'segments', [ ] ).append( event.data.model_dump( mode='json' ) )
 					elif event.event == 'transcription.done':
-						self.response = event.data.model_dump( mode='json' )
+						result = event.data.model_dump( mode='json' )
+						for key in ( 'text', 'language', 'segments' ):
+							if not result.get( key ) and key in self.response:
+								result[ key ] = self.response[ key ]
+						self.response = result
 					elif event.event == 'error':
 						raise RuntimeError( 'Transcription stream failed.' )
 		except Error:
@@ -1818,7 +1886,8 @@ class Files( Mistral ):
 		request (Optional[ Dict[ str, Any ] ]): Arguments for the current SDK request.
 		response (Optional[ Dict[ str, Any ] ]): Most recent provider response.
 		output_text (Optional[ str ]): Visible text from the last generation.
-		max_tokens (Optional[ int ]): Positive output token limit.
+		max_tokens (Optional[ int ]): Output token limit; 0 uses the default.
+		instruct (Optional[ str ]): System instructions.
 		page (Optional[ int ]): Zero-based page number.
 		page_size (Optional[ int ]): Positive number of records per page.
 		purpose (Optional[ str ]): Intended use of the uploaded file.
@@ -1835,6 +1904,7 @@ class Files( Mistral ):
 	response: Optional[ Dict[ str, Any ] ]
 	output_text: Optional[ str ]
 	max_tokens: Optional[ int ]
+	instruct: Optional[ str ]
 	page: Optional[ int ]
 	page_size: Optional[ int ]
 	purpose: Optional[ str ]
@@ -1860,6 +1930,7 @@ class Files( Mistral ):
 		self.response = { }
 		self.output_text = ''
 		self.max_tokens = 4096
+		self.instruct = ''
 		self.page = 0
 		self.page_size = 100
 		self.purpose = None
@@ -1876,7 +1947,7 @@ class Files( Mistral ):
 		Returns:
 			List[ str ]: Supported model identifiers.
 		"""
-		return Chat( ).model_options
+		return cfg.MISTRAL_MODELS.copy( )
 
 	def upload( self, path: str, purpose: str='ocr' ) -> Dict[ str, Any ]:
 		"""Upload a local file.
@@ -1897,6 +1968,8 @@ class Files( Mistral ):
 		try:
 			throw_if( 'path', path )
 			throw_if( 'purpose', purpose )
+			if purpose not in ( 'ocr', 'fine-tune', 'batch', 'agentic_safety' ):
+				raise ValueError( 'Unsupported file purpose.' )
 			self.path = path
 			self.purpose = purpose
 			source = Path( self.path )
@@ -2082,7 +2155,7 @@ class Files( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def extract( self, file_id: str ) -> str:
+	def extract( self, file_id: str, model: str=cfg.MISTRAL_OCR[ 0 ] ) -> str:
 		"""Extract uploaded document text.
 
 		Purpose:
@@ -2090,25 +2163,29 @@ class Files( Mistral ):
 
 		Args:
 			file_id (str): Uploaded OCR-compatible file identifier.
+			model (str): OCR model identifier.
 
 		Returns:
 			str: Recognized document text.
 		"""
 		try:
 			throw_if( 'file_id', file_id )
+			throw_if( 'model', model )
 			self.file_id = file_id
+			self.model = model
 			self.client = self.get_client( )
 			ocr = OCR( )
 			ocr.client = self.client
-			ocr.process( self.file_id )
-			return ocr.extract_text( )
+			self.response = ocr.process( self.file_id, model=self.model )
+			self.output_text = ocr.extract_text( )
+			return self.output_text
 		except Error:
 			raise
 		except Exception as e:
 			exception = Error( e )
 			exception.module = 'mistral'
 			exception.cause = 'Files'
-			exception.method = 'extract( self, file_id: str ) -> str'
+			exception.method = 'extract( self, **args ) -> str'
 			Logger( ).write( exception )
 			raise exception from e
 
@@ -2125,9 +2202,25 @@ class Files( Mistral ):
 			Error: The file reference cannot be prepared for the document request.
 		"""
 		try:
-			self.client = self.get_client( )
-			url = self.client.files.get_signed_url( file_id=self.file_id ).url
-			return { 'type': 'document_url', 'document_url': url }
+			metadata = self.client.files.retrieve( file_id=self.file_id )
+			suffix = Path( metadata.filename ).suffix.lower( ).lstrip( '.' )
+			if suffix == 'pdf' or suffix in ( 'jpg', 'jpeg', 'png', 'webp', 'gif' ):
+				url = self.client.files.get_signed_url( file_id=self.file_id ).url
+				if suffix == 'pdf':
+					return { 'type': 'document_url', 'document_url': url }
+				return { 'type': 'image_url', 'image_url': url }
+			if suffix in cfg.TEXT_TYPES:
+				file = self.client.files.download( file_id=self.file_id )
+				try:
+					return { 'type': 'text', 'text': file.read( ).decode( 'utf-8' ) }
+				finally:
+					file.close( )
+			if suffix in ( 'docx', 'pptx', 'xlsx' ):
+				ocr = OCR( )
+				ocr.client = self.client
+				ocr.process( self.file_id )
+				return { 'type': 'text', 'text': ocr.extract_text( ) }
+			raise ValueError( 'Unsupported file format for document questions.' )
 		except Error:
 			raise
 		except Exception as e:
@@ -2151,6 +2244,7 @@ class Files( Mistral ):
 			Error: The provider cannot answer the question using the selected resources.
 		"""
 		try:
+			self.client = self.get_client( )
 			blocks = [ ]
 			for item in self.file_ids:
 				self.file_id = item
@@ -2158,7 +2252,8 @@ class Files( Mistral ):
 			blocks.append( { 'type': 'text', 'text': self.prompt } )
 			self.request = { 'model': self.model, 'max_tokens': self.max_tokens,
 				'messages': [ { 'role': 'user', 'content': blocks } ] }
-			self.client = self.get_client( )
+			if self.instruct:
+				self.request[ 'messages' ].insert( 0, { 'role': 'system', 'content': self.instruct } )
 			self.response = self.client.chat.complete( **self.request ).model_dump( mode='json' )
 			content = self.response[ 'choices' ][ 0 ][ 'message' ][ 'content' ] or ''
 			self.output_text = content if isinstance( content, str ) else ''.join(
@@ -2174,7 +2269,7 @@ class Files( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def summarize( self, file_id: str, model: str, max_tokens: int=4096 ) -> str:
+	def summarize( self, file_id: str, model: str, max_tokens: int=4096, instruct: str='' ) -> str:
 		"""Summarize a document.
 
 		Purpose:
@@ -2183,7 +2278,8 @@ class Files( Mistral ):
 		Args:
 			file_id (str): Provider file identifier.
 			model (str): Provider model identifier.
-			max_tokens (int): Positive output token limit. Defaults to 4096.
+			max_tokens (int): Output token limit; 0 uses the default. Defaults to 4096.
+			instruct (str): Optional system instructions.
 
 		Returns:
 			str: Document summary.
@@ -2194,11 +2290,14 @@ class Files( Mistral ):
 		try:
 			throw_if( 'file_id', file_id )
 			throw_if( 'model', model )
-			if type( max_tokens ) is not int or max_tokens < 1:
+			if type( max_tokens ) is not int or max_tokens < 0:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_id = file_id
 			self.model = model
-			self.max_tokens = max_tokens
+			if not isinstance( instruct, str ):
+				raise TypeError( 'instruct must be a string.' )
+			self.max_tokens = max_tokens or 4096
+			self.instruct = instruct
 			self.file_ids = [ self.file_id ]
 			self.prompt = 'Summarize the selected document.'
 			return self.answer( )
@@ -2212,7 +2311,7 @@ class Files( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def search( self, file_id: str, query: str, model: str, max_tokens: int=4096 ) -> str:
+	def search( self, file_id: str, query: str, model: str, max_tokens: int=4096, instruct: str='' ) -> str:
 		"""Query a document.
 
 		Purpose:
@@ -2222,7 +2321,8 @@ class Files( Mistral ):
 			file_id (str): Provider file identifier.
 			query (str): Question to answer.
 			model (str): Provider model identifier.
-			max_tokens (int): Positive output token limit. Defaults to 4096.
+			max_tokens (int): Output token limit; 0 uses the default. Defaults to 4096.
+			instruct (str): Optional system instructions.
 
 		Returns:
 			str: Document answer.
@@ -2234,12 +2334,15 @@ class Files( Mistral ):
 			throw_if( 'file_id', file_id )
 			throw_if( 'query', query )
 			throw_if( 'model', model )
-			if type( max_tokens ) is not int or max_tokens < 1:
+			if type( max_tokens ) is not int or max_tokens < 0:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_id = file_id
 			self.query = query
 			self.model = model
-			self.max_tokens = max_tokens
+			if not isinstance( instruct, str ):
+				raise TypeError( 'instruct must be a string.' )
+			self.max_tokens = max_tokens or 4096
+			self.instruct = instruct
 			self.file_ids = [ self.file_id ]
 			self.prompt = self.query
 			return self.answer( )
@@ -2253,7 +2356,7 @@ class Files( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def survey( self, file_ids: List[ str ], prompt: str, model: str, max_tokens: int=4096 ) -> str:
+	def survey( self, file_ids: List[ str ], prompt: str, model: str, max_tokens: int=4096, instruct: str='' ) -> str:
 		"""Survey multiple documents.
 
 		Purpose:
@@ -2263,7 +2366,8 @@ class Files( Mistral ):
 			file_ids (List[ str ]): Uploaded document identifiers.
 			prompt (str): Instructions for the model.
 			model (str): Provider model identifier.
-			max_tokens (int): Positive output token limit. Defaults to 4096.
+			max_tokens (int): Output token limit; 0 uses the default. Defaults to 4096.
+			instruct (str): Optional system instructions.
 
 		Returns:
 			str: Cross-document answer.
@@ -2281,12 +2385,15 @@ class Files( Mistral ):
 				throw_if( 'file_id', file_id )
 				if not isinstance( file_id, str ):
 					raise TypeError( 'file_ids requires string identifiers.' )
-			if type( max_tokens ) is not int or max_tokens < 1:
+			if type( max_tokens ) is not int or max_tokens < 0:
 				raise ValueError( 'Invalid max_tokens.' )
 			self.file_ids = file_ids
 			self.prompt = prompt
 			self.model = model
-			self.max_tokens = max_tokens
+			if not isinstance( instruct, str ):
+				raise TypeError( 'instruct must be a string.' )
+			self.max_tokens = max_tokens or 4096
+			self.instruct = instruct
 			return self.answer( )
 		except Error:
 			raise
@@ -2297,6 +2404,18 @@ class Files( Mistral ):
 			exception.method = 'survey( self, **args ) -> str'
 			Logger( ).write( exception )
 			raise exception from e
+
+
+	def get_usage( self ) -> Dict[ str, Any ]:
+		"""Return document processing usage.
+
+		Purpose:
+			Expose usage metadata from the latest answer.
+
+		Returns:
+			Dict[ str, Any ]: Native provider usage.
+		"""
+		return self.response.get( 'usage', { } )
 
 class OCR( Mistral ):
 	"""Process uploaded documents.
@@ -2351,7 +2470,7 @@ class OCR( Mistral ):
 		Returns:
 			List[ str ]: Suggested identifiers for this operation.
 		"""
-		return [ 'mistral-ocr-latest' ]
+		return cfg.MISTRAL_OCR.copy( )
 
 	def process( self, file_id: str, model: str='mistral-ocr-latest', include_images: bool=False, table_format: str='markdown', schema: Optional[ Dict[ str, Any ] ]=None ) -> Dict[ str, Any ]:
 		"""Run optical character recognition.
@@ -2480,6 +2599,9 @@ class Libraries( Mistral ):
 		query (Optional[ str ]): Question to answer.
 		output_text (Optional[ str ]): Visible text from the last generation.
 		result (Optional[ Dict[ str, Any ] ]): Latest successful resource-management result.
+		instruct (Optional[ str ]): System instructions.
+		max_tokens (Optional[ int ]): Output token limit; 0 uses the provider default.
+		sources (Optional[ List[ Dict[ str, Any ] ] ]): Native grounding references.
 	"""
 
 	library_id: Optional[ str ]
@@ -2497,6 +2619,9 @@ class Libraries( Mistral ):
 	output_text: Optional[ str ]
 
 	result: Optional[ Dict[ str, Any ] ]
+	instruct: Optional[ str ]
+	max_tokens: Optional[ int ]
+	sources: Optional[ List[ Dict[ str, Any ] ] ]
 
 	def __init__( self ) -> None:
 		"""Initialize Libraries state.
@@ -2522,6 +2647,21 @@ class Libraries( Mistral ):
 		self.query = None
 		self.output_text = ''
 		self.result = None
+		self.instruct = ''
+		self.max_tokens = 0
+		self.sources = [ ]
+
+	@property
+	def model_options( self ) -> List[ str ]:
+		"""Return library query models.
+
+		Purpose:
+			Expose local model choices for document retrieval.
+
+		Returns:
+			List[ str ]: Suggested model identifiers.
+		"""
+		return cfg.MISTRAL_MODELS.copy( )
 
 	def create( self, name: str, description: str='' ) -> Dict[ str, Any ]:
 		"""Create a document library.
@@ -2631,7 +2771,7 @@ class Libraries( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def update( self, library_id: str, name: str, description: str ) -> Dict[ str, Any ]:
+	def update( self, library_id: str, name: str, description: str='' ) -> Dict[ str, Any ]:
 		"""Update a library.
 
 		Purpose:
@@ -2651,7 +2791,8 @@ class Libraries( Mistral ):
 		try:
 			throw_if( 'library_id', library_id )
 			throw_if( 'name', name )
-			throw_if( 'description', description )
+			if not isinstance( description, str ):
+				raise TypeError( 'description must be a string.' )
 			self.library_id = library_id
 			self.name = name
 			self.description = description
@@ -2864,10 +3005,15 @@ class Libraries( Mistral ):
 		try:
 			self.request = { 'model': self.model, 'inputs': self.query,
 				'tools': [ { 'type': 'document_library', 'library_ids': self.library_ids } ] }
+			if self.instruct:
+				self.request[ 'instructions' ] = self.instruct
+			if self.max_tokens:
+				self.request[ 'completion_args' ] = { 'max_tokens': self.max_tokens }
 			self.client = self.get_client( )
 			self.response = self.client.beta.conversations.start(
 				**self.request ).model_dump( mode='json' )
 			parts = [ ]
+			self.sources = [ ]
 			for output in self.response[ 'outputs' ]:
 				if output.get( 'type' ) == 'message.output':
 					content = output[ 'content' ]
@@ -2875,6 +3021,8 @@ class Libraries( Mistral ):
 						parts.append( content )
 					else:
 						parts.extend( block[ 'text' ] for block in content if block[ 'type' ] == 'text' )
+						self.sources.extend( block for block in content if block[ 'type' ] in
+							( 'reference', 'tool_reference' ) )
 			self.output_text = ''.join( parts )
 			return self.output_text
 		except Error:
@@ -2887,7 +3035,7 @@ class Libraries( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def search( self, library_id: str, query: str, model: str ) -> str:
+	def search( self, library_id: str, query: str, model: str, max_tokens: int=0, instruct: str='' ) -> str:
 		"""Search one library.
 
 		Purpose:
@@ -2897,6 +3045,8 @@ class Libraries( Mistral ):
 			library_id (str): Library identifier.
 			query (str): Question to answer.
 			model (str): Provider model identifier.
+			max_tokens (int): Output limit; 0 uses the provider default.
+			instruct (str): Optional system instructions.
 
 		Returns:
 			str: Generated answer.
@@ -2908,6 +3058,12 @@ class Libraries( Mistral ):
 			throw_if( 'library_id', library_id )
 			throw_if( 'query', query )
 			throw_if( 'model', model )
+			if type( max_tokens ) is not int or max_tokens < 0:
+				raise ValueError( 'Invalid max_tokens.' )
+			if not isinstance( instruct, str ):
+				raise TypeError( 'instruct must be a string.' )
+			self.max_tokens = max_tokens
+			self.instruct = instruct
 			self.library_id = library_id
 			self.query = query
 			self.model = model
@@ -2923,7 +3079,7 @@ class Libraries( Mistral ):
 			Logger( ).write( exception )
 			raise exception from e
 
-	def survey( self, library_ids: List[ str ], query: str, model: str ) -> str:
+	def survey( self, library_ids: List[ str ], query: str, model: str, max_tokens: int=0, instruct: str='' ) -> str:
 		"""Survey multiple libraries.
 
 		Purpose:
@@ -2933,6 +3089,8 @@ class Libraries( Mistral ):
 			library_ids (List[ str ]): Library identifiers.
 			query (str): Question to answer.
 			model (str): Provider model identifier.
+			max_tokens (int): Output limit; 0 uses the provider default.
+			instruct (str): Optional system instructions.
 
 		Returns:
 			str: Generated answer.
@@ -2944,6 +3102,12 @@ class Libraries( Mistral ):
 			throw_if( 'library_ids', library_ids )
 			throw_if( 'query', query )
 			throw_if( 'model', model )
+			if type( max_tokens ) is not int or max_tokens < 0:
+				raise ValueError( 'Invalid max_tokens.' )
+			if not isinstance( instruct, str ):
+				raise TypeError( 'instruct must be a string.' )
+			self.max_tokens = max_tokens
+			self.instruct = instruct
 			if not isinstance( library_ids, list ):
 				raise TypeError( 'library_ids requires a list.' )
 			for library_id in library_ids:
@@ -2963,3 +3127,25 @@ class Libraries( Mistral ):
 			exception.method = 'survey( self, **args ) -> str'
 			Logger( ).write( exception )
 			raise exception from e
+
+	def get_sources( self ) -> List[ Dict[ str, Any ] ]:
+		"""Return native library grounding references.
+
+		Purpose:
+			Expose citations without inventing search scores or results.
+
+		Returns:
+			List[ Dict[ str, Any ] ]: Provider reference records.
+		"""
+		return self.sources
+
+	def get_usage( self ) -> Dict[ str, Any ]:
+		"""Return conversation usage.
+
+		Purpose:
+			Expose token usage from the latest library answer.
+
+		Returns:
+			Dict[ str, Any ]: Native usage metadata.
+		"""
+		return self.response.get( 'usage', { } )

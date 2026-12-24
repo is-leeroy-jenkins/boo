@@ -172,15 +172,12 @@ still require a valid key, model access, and provider account permissions.
 | sqlite-vec                             | Optional SQLite vector table support for Document Q&A                              |
 | PyMuPDF / `fitz`                       | PDF text extraction and preview support                                            |
 | openpyxl                               | Excel workbook import support through pandas                                       |
-| boogr                                  | Application error handling                                                         |
-| config.py                              | Provider lists, mode maps, model lists, paths, labels, help text, and API defaults |
-| SQLite                                 | Local persistence for prompts, chat history, embeddings, and imported data         |
 
 
 ## 🔑 API Key Setup
 
 Boo loads provider API keys from environment-backed `config.py` constants. Set credentials before starting the application; provider operations require the matching key and account access.
-| Name | Description | Hyperlink | API Key |
+| Name | Description | Set-up| API Key |
 |------|----------|---------|-----------|
 | Google Geolocation | Estimates a device's geographic location using nearby Wi-Fi access points and cellular network information. It is part of the Google Maps Platform and is useful when GPS data is unavailable or insufficient. Requests are authenticated through a Google Cloud API key. | [Google Geolocation API](https://developers.google.com/maps/documentation/geolocation/overview) | `GOOGLE_MAPS_API_KEY` |
 | Google Maps | Provides Google Maps Platform capabilities for maps, directions, places, and map-related URLs and services. It can be used to build location-aware applications and launch Google Maps experiences from structured parameters. Access to billable Maps Platform services is managed through a Google Cloud project and API key. | [Google Maps API](https://developers.google.com/maps/documentation/urls/get-started) | `GOOGLE_MAPS_API_KEY` |

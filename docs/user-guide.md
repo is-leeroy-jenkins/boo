@@ -54,9 +54,9 @@ The exact controls depend on the selected mode.
 
 ## Select a Provider
 
-Boo commonly supports these provider wrappers:
+Boo commonly supports these provider modules:
 
-| Provider | Wrapper Module | Typical Capabilities |
+| Provider | Provider Module | Typical Capabilities |
 | --- | --- | --- |
 | GPT | `gpt.py` | Text, images, audio, embeddings, files, vector stores. |
 | Gemini | `gemini.py` | Text, image, file, and grounded generation workflows. |
@@ -67,6 +67,28 @@ Boo commonly supports these provider wrappers:
 A provider may appear in the interface even if its API key is not configured. If a selected workflow
 requires a missing key, the application should display an actionable message explaining which key is
 needed.
+
+## Provider capability matrix
+
+| Mode or operation | GPT | Gemini | Grok | Claude | Mistral |
+| --- | --- | --- | --- | --- | --- |
+| Text | Yes | Yes | Yes | Yes | Yes |
+| Image generation | Yes | Yes | Yes | — | Yes |
+| Image analysis | Yes | Yes | Yes | Yes | Yes |
+| Image editing | Yes | Yes | Yes | — | — |
+| Speech synthesis | Yes | Yes | Yes | — | Yes |
+| Transcription | Yes | Yes | Yes | — | Yes |
+| Translation | Yes | Yes | — | — | — |
+| Embeddings | Yes | Yes | — | — | Yes |
+| Document Q&A | Yes | Yes | Yes | Yes | Yes |
+| Files | Yes | Yes | Yes | Yes | Yes |
+| Vector Stores / Collections | Vector Stores | — | Collections | — | — |
+| File Search Stores | — | Yes | — | — | — |
+| Google Cloud Buckets | — | Yes | — | — | — |
+| Libraries | — | — | — | — | Yes |
+
+The configured list is in `config.py`. Model identifiers shown below reflect Boo's current
+configuration and may require model access from the provider.
 
 ## Text Workflow
 
@@ -111,7 +133,7 @@ Example prompt:
 
 ```text
 Create a clean application architecture diagram showing a Streamlit UI connected to GPT, Gemini,
-and Grok provider wrappers, with separate file, embedding, and vector-store workflows.
+and Grok provider modules, with separate file, embedding, and vector-store workflows.
 ```
 
 ## Audio Workflow
@@ -331,37 +353,36 @@ When reporting an issue, include:
 Do not include API keys, secrets, private tokens, or sensitive uploaded content in issue reports.
 
 
-## Claude and Mistral provider workflows
+## Claude
 
-Configure the respective environment key before starting the application.
+Claude offers Text, Images (analysis), Document Q&A, and Files. Text uses the Chat class for
+generation and streaming with the selected model's reasoning options. Image analysis accepts
+uploaded images; Boo does not expose Claude image generation or editing.
 
-### Mistral Embeddings
+Document Q&A extracts and chunks the local document in Boo, retrieves relevant excerpts, and submits
+the question with those excerpts to Claude. Files operates on Anthropic file IDs. Its list cursor is
+opaque; use the returned next cursor to continue. Files Ask, Summarize, and Survey are distinct
+provider operations. Extract asks Claude to transcribe visible document content and returns generated
+text subject to max tokens. It is not a download operation. Original file download is available only
+when Anthropic reports a file as downloadable.
 
-Select **Embeddings**, choose `mistral-embed` or `codestral-embed`, set the chunk size
-and overlap, and enter or upload text. Numeric vectors are displayed alongside their
-source chunks and usage. Codestral supports custom dimensions (up to 3072) and float,
-int8 or uint8 output data types. Zero dimensions use the provider default.
+See the [Claude API reference](claude.md) for class and method documentation.
 
-### Claude and Mistral Files
+## Mistral
 
-Use **Upload**, **List**, **Retrieve**, **Extract**, **Ask** and **Delete**.
-Claude uses an opaque next-page cursor; Mistral uses a zero-based page. Select the
-file and model before asking questions. Ask, Summarize and Survey use the selected
-file or selected file list. Mistral uploads for document workflows use purpose
-`ocr`; select the OCR model to extract Markdown. Claude extraction is a
-model-generated transcription limited by output tokens, not an original download.
-Only provider-downloadable Claude artifacts can be downloaded.
+Mistral offers Text, Images (generation and analysis), Audio (speech synthesis and transcription),
+Embeddings, Document Q&A, Files, and Libraries.
 
-### Mistral Libraries
+- **Embeddings:** Choose a model, enter text or upload supported text, set chunk size/overlap, and
+  inspect vectors, source chunks, metrics, and usage. Custom vector dimensions and integer output
+  types are supported in Boo only for Codestral Embed.
+- **Audio:** Select Text-to-Speech or Transcribe. Voice choices are loaded from Mistral and can be
+  refreshed. Transcription can stream text updates. Streamed TTS audio is assembled before playback
+  or download.
+- **Files:** Uses page and page-size pagination. The extraction tab runs OCR and displays Markdown.
+  Upload, download, ask, summarize, survey, retrieve, and delete use file IDs.
+- **Libraries:** Create/select a library, upload documents for indexing, check provider status, then
+  ask across one or several libraries. Multi-library survey uses the provider's native library IDs.
+  Indexing can be asynchronous.
 
-1. Select Mistral and **Libraries**. Create a library or list existing libraries using
-   the page controls.
-2. Select a library or enter its ID. Retrieve or update its metadata as needed.
-3. In **Documents**, upload a source and list or retrieve document records until
-   provider indexing has completed. Library documents are distinct from Files API objects.
-4. In **Ask**, select a model and enter a question; choose multiple libraries to survey
-   them together. The answer, native grounding references and usage appear below the request.
-5. Delete a document or library only after confirming the relevant ID and deletion.
-
-Libraries do not expose generic vector-store operations, embedding upload, or raw
-similarity scores. Indexing and retrieval are managed by Mistral.
+See the [Mistral API reference](mistral.md) for the provider classes and methods.

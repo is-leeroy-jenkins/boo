@@ -14,7 +14,7 @@ The application module normally owns the following responsibilities:
 | Page setup       | Configure Streamlit page metadata, layout, title, branding, and top-level containers.           |
 | Navigation       | Render tabs, expanders, sidebars, model selectors, mode selectors, and workflow controls.       |
 | Session state    | Initialize, read, and update `st.session_state` keys used across reruns.                        |
-| Provider routing | Dispatch user requests to `gpt.py`, `gemini.py`, or `grok.py` based on selected provider/model. |
+| Provider routing | Dispatch user requests to `gpt.py`, `gemini.py`, `grok.py`, `claude.py`, or `mistral.py` based on selection. |
 | Input handling   | Read text prompts, uploaded documents, URLs, audio files, images, and workflow options.         |
 | Output rendering | Display responses, errors, metrics, tables, images, files, and downloadable artifacts.          |
 | Error handling   | Convert runtime exceptions into clear user-facing messages and developer-friendly logs.         |
@@ -62,7 +62,7 @@ A typical application workflow should follow this pattern:
 
 1. Read the selected provider, model, and mode from Streamlit controls.
 2. Validate required user inputs for the selected mode.
-3. Instantiate or call the correct provider wrapper.
+3. Instantiate or call the correct provider module.
 4. Execute the provider method.
 5. Normalize the result for display.
 6. Save the result to session state if it is needed after rerun.

@@ -16,6 +16,8 @@ nav:
       - GPT: gpt.md
       - Gemini: gemini.md
       - Grok: grok.md
+      - Claude: claude.md
+      - Mistral: mistral.md
 
 theme:
   name: material

@@ -111,6 +111,10 @@ It then dispatches each mode through shared class names such as `Chat`, `Images`
   aggregation, visualization, administration, and guarded SQL queries.
 * **Token usage tracking** for last call and accumulated session usage where provider responses expose usage metadata.
 * **Fixed footer status bar** showing provider, mode, model, and active runtime settings.
+* 
+## 🏗️ Architecture :
+
+![Boo provider-aware architecture infographic](resources/images/boo-architecture.svg)
 
 ## 🧩 Application Modes
 
@@ -152,27 +156,6 @@ It then dispatches each mode through shared class names such as `Chat`, `Images`
 Prompt Engineering, Export, and Data Management are application modes available independently of
 provider-specific API operations. Model options are maintained in `config.py`; an operation may
 still require a valid key, model access, and provider account permissions.
-
-## 🛠️ Requirements
-
-| Requirement                            | Purpose                                                                            |
-| -------------------------------------- | ---------------------------------------------------------------------------------- |
-| Python 3.10+                           | Runtime environment                                                                |
-| Streamlit                              | Web application framework                                                          |
-| OpenAI Python SDK                      | GPT provider workflows                                                             |
-| Anthropic Python SDK                   | Claude provider workflows                                                          |
-| Mistral Python SDK                     | Mistral provider workflows                                                         |
-| google-genai / Gemini SDK dependencies | Gemini provider workflows                                                          |
-| xAI SDK        | Grok provider workflows                                                            |
-| pandas                                 | DataFrame operations, SQL import, table display, and export workflows              |
-| numpy                                  | Vector math and cosine similarity                                                  |
-| plotly.express / plotly.graph_objects  | Interactive visualizations                                                         |
-| tiktoken                               | Token counting for text and embedding workflows                                    |
-| sentence-transformers                  | Local document embedding model for retrieval workflows                             |
-| sqlite-vec                             | Optional SQLite vector table support for Document Q&A                              |
-| PyMuPDF / `fitz`                       | PDF text extraction and preview support                                            |
-| openpyxl                               | Excel workbook import support through pandas                                       |
-
 
 ## 🔑 API Key Setup
 
@@ -579,9 +562,6 @@ Boo uses a provider-aware layered Streamlit architecture:
 | Retrieval Layer             | PyMuPDF extraction, `sentence-transformers`, `sqlite-vec`, chunking, and cosine similarity fallback                                                                                   |
 | Utility Layer               | Token counting, file saving, storage-object normalization, markdown/XML conversion, usage tracking, error handling, and display-safe table rendering                                  |
 
-Architecture infographic:
-
-![Boo provider-aware architecture infographic](resources/images/boo-architecture.svg)
 
 ## 💻 Capabilities
 
@@ -748,6 +728,27 @@ Boo exposes the following active runtime parameters across modes:
 | PDF extraction fails              | Confirm PyMuPDF is installed and the file is a valid PDF.                                                      |
 | SQL query blocked                 | Use a read-only `SELECT`, `WITH`, `EXPLAIN`, or safe `PRAGMA` query.                                           |
 | DataFrame rendering fails         | The app includes a display-safe fallback renderer for problematic SQLite/PyArrow values.                       |
+
+
+## 🛠️ Requirements
+
+| Requirement                            | Purpose                                                                            |
+| -------------------------------------- | ---------------------------------------------------------------------------------- |
+| Python 3.10+                           | Runtime environment                                                                |
+| Streamlit                              | Web application framework                                                          |
+| OpenAI Python SDK                      | GPT provider workflows                                                             |
+| Anthropic Python SDK                   | Claude provider workflows                                                          |
+| Mistral Python SDK                     | Mistral provider workflows                                                         |
+| google-genai / Gemini SDK dependencies | Gemini provider workflows                                                          |
+| xAI SDK        | Grok provider workflows                                                            |
+| pandas                                 | DataFrame operations, SQL import, table display, and export workflows              |
+| numpy                                  | Vector math and cosine similarity                                                  |
+| plotly.express / plotly.graph_objects  | Interactive visualizations                                                         |
+| tiktoken                               | Token counting for text and embedding workflows                                    |
+| sentence-transformers                  | Local document embedding model for retrieval workflows                             |
+| sqlite-vec                             | Optional SQLite vector table support for Document Q&A                              |
+| PyMuPDF / `fitz`                       | PDF text extraction and preview support                                            |
+| openpyxl                               | Excel workbook import support through pandas                                       |
 
 
 
